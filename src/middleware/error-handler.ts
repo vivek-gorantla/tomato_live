@@ -1,4 +1,3 @@
-
 import { Request, Response, NextFunction } from "express";
 import { AppError } from "../shared/errors/app-error.js";
 import { logger } from "../config/logger.js";
@@ -30,6 +29,7 @@ export function errorHandler(
         success: false,
         message,
         code: isOperational ? err.code : "INTERNAL_ERROR",
-        requestId: req.id
+        requestId: req.id,
+        ...(isOperational && err.details !== undefined ? { details: err.details } : {})
     });
 }

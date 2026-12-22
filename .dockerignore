@@ -1,6 +1,17 @@
 node_modules
 dist
+src/generated/prisma
 .git
 .env
+.env.*
 coverage
 tests
+*.log
+.DS_Store
+.agents
+.claude
+.windsurf
+skills-lock.json
+jest.config.ts
+Dockerfile*
+docker-compose*.yml

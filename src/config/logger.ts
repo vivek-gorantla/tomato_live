@@ -19,8 +19,15 @@ export const logger = pino({
 
     redact: [
         "password",
+        "req.body.password",
+        "*.password",
+        "*.passwordHash",
+        "*.token",
+        "*.accessToken",
+        "*.refreshToken",
+        "*.tokenHash",
         "req.headers.authorization",
         "req.headers.cookie",
-        "*.token"
+        'res.headers["set-cookie"]'
     ]
 });

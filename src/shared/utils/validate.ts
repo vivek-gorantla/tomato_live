@@ -1,11 +1,8 @@
-
 import { RequestHandler } from "express";
-import { ZodSchema } from "zod";
+import { ZodType } from "zod";
 import { AppError } from "../errors/app-error.js";
 
-export function validateBody(
-    schema: ZodSchema
-): RequestHandler {
+export function validateBody(schema: ZodType): RequestHandler {
     return (req, _res, next) => {
         const result = schema.safeParse(req.body);
 
@@ -13,7 +10,9 @@ export function validateBody(
             return next(
                 new AppError(
                     400,
-                    JSON.stringify(result.error.flatten())
+                    "Validation failed",
+                    "VALIDATION_ERROR",
+                    result.error.flatten()
                 )
             );
         }

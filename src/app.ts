@@ -1,24 +1,50 @@
-
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
+import cookieParser from "cookie-parser";
 
+import { env } from "./config/env.js";
 import { healthRoutes } from "./routes/health.routes.js";
+import { authRoutes } from "./modules/auth/auth.routes.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFound } from "./middleware/not-found.js";
 import { requestLogger } from "./middleware/request-logger.js";
 import { globalLimiter } from "./middleware/rate-limiter.js";
+import { AppError } from "./shared/errors/app-error.js";
 
 const app = express();
 
+if (env.TRUST_PROXY > 0) {
+    app.set("trust proxy", env.TRUST_PROXY);
+}
+
 app.use(helmet());
-app.use(cors());
+app.use(
+    cors({
+        origin(origin, callback) {
+            if (!origin) {
+                return callback(null, true);
+            }
+            if (env.CORS_ORIGINS.includes(origin)) {
+                return callback(null, true);
+            }
+            return callback(
+                new AppError(403, "Origin not allowed by CORS", "CORS_FORBIDDEN")
+            );
+        },
+        credentials: true,
+        methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allowedHeaders: ["Content-Type", "Authorization", "X-Request-ID"]
+    })
+);
 app.use(express.json({ limit: "1mb" }));
+app.use(cookieParser());
 
 app.use(requestLogger);
 app.use("/api", globalLimiter);
 
 app.use("/api/v1/health", healthRoutes);
+app.use("/api/v1/auth", authRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
