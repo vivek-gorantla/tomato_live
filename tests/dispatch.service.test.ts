@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "../src/config/database.js";
 import { redis } from "../src/config/redis.js";
+import { Prisma } from "../src/generated/prisma/client.js";
 import {
+    DeliveryOfferStatus,
     OrderStatus,
     RiderStatus,
     Role,
@@ -258,5 +260,63 @@ describe("Dispatch Service Integration", () => {
             availableCapacity: 1
         });
         expect(eligible[0].distanceKm).toBeLessThan(eligible[1].distanceKm);
+    });
+
+    it("enforces at most one PENDING delivery offer per order at the database level", async () => {
+        const [orderAId, orderBId] = createdOrderIds;
+        const expiresAt = new Date(Date.now() + 30_000);
+
+        try {
+            // Historical REJECTED offer + one PENDING offer for the same order are allowed.
+            await prisma.deliveryOffer.create({
+                data: {
+                    orderId: orderAId,
+                    riderId: freeRider.userId,
+                    status: DeliveryOfferStatus.REJECTED,
+                    expiresAt
+                }
+            });
+
+            await prisma.deliveryOffer.create({
+                data: {
+                    orderId: orderAId,
+                    riderId: partialRider.userId,
+                    status: DeliveryOfferStatus.PENDING,
+                    expiresAt
+                }
+            });
+
+            // A PENDING offer for a different order is allowed.
+            await prisma.deliveryOffer.create({
+                data: {
+                    orderId: orderBId,
+                    riderId: fullRider.userId,
+                    status: DeliveryOfferStatus.PENDING,
+                    expiresAt
+                }
+            });
+
+            // A second PENDING offer for Order A must fail with PostgreSQL unique violation (P2002).
+            let duplicateError: unknown;
+            try {
+                await prisma.deliveryOffer.create({
+                    data: {
+                        orderId: orderAId,
+                        riderId: fullRider.userId,
+                        status: DeliveryOfferStatus.PENDING,
+                        expiresAt
+                    }
+                });
+            } catch (error) {
+                duplicateError = error;
+            }
+
+            expect(duplicateError).toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+            expect((duplicateError as Prisma.PrismaClientKnownRequestError).code).toBe("P2002");
+        } finally {
+            await prisma.deliveryOffer.deleteMany({
+                where: { orderId: { in: [orderAId, orderBId] } }
+            });
+        }
     });
 });
