@@ -33,19 +33,40 @@ enum RevocationReason {
   LOGOUT_ALL
 }
 
+enum OrderStatus {
+  PLACED
+  CONFIRMED
+  PREPARING
+  READY_FOR_PICKUP
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+  REJECTED
+}
+
+enum IdempotencyStatus {
+  PROCESSING
+  COMPLETED
+}
+
 model User {
-  id              String           @id @default(uuid()) @db.Uuid
-  name            String
-  email           String           @unique
-  passwordHash    String
-  phone           String?
-  role            Role             @default(CUSTOMER)
-  status          UserStatus       @default(ACTIVE)
-  emailVerifiedAt DateTime?
-  lastLoginAt     DateTime?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
-  refreshSessions RefreshSession[]
+  id                 String               @id @default(uuid()) @db.Uuid
+  name               String
+  email              String               @unique
+  passwordHash       String
+  phone              String?
+  role               Role                 @default(CUSTOMER)
+  status             UserStatus           @default(ACTIVE)
+  emailVerifiedAt    DateTime?
+  lastLoginAt        DateTime?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  refreshSessions    RefreshSession[]
+  restaurants        Restaurant[]         @relation("RestaurantOwner")
+  customerOrders     Order[]              @relation("CustomerOrders")
+  riderOrders        Order[]              @relation("RiderOrders")
+  orderStatusChanges OrderStatusHistory[] @relation("OrderStatusChanger")
+  idempotencyRecords IdempotencyRecord[]
 
   @@map("users")
 }
@@ -68,4 +89,135 @@ model RefreshSession {
   @@index([familyId])
   @@index([expiresAt])
   @@map("refresh_sessions")
+}
+
+model Restaurant {
+  id             String         @id @default(uuid()) @db.Uuid
+  ownerId        String         @db.Uuid
+  owner          User           @relation("RestaurantOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  name           String
+  description    String?
+  address        String
+  phone          String?
+  isActive       Boolean        @default(true)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  menuCategories MenuCategory[]
+  orders         Order[]
+
+  @@index([ownerId])
+  @@index([isActive])
+  @@map("restaurants")
+}
+
+model MenuCategory {
+  id           String     @id @default(uuid()) @db.Uuid
+  restaurantId String     @db.Uuid
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name         String
+  description  String?
+  sortOrder    Int        @default(0)
+  isActive     Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  items        MenuItem[]
+
+  @@unique([restaurantId, name])
+  @@index([restaurantId, isActive, sortOrder])
+  @@map("menu_categories")
+}
+
+model MenuItem {
+  id            String       @id @default(uuid()) @db.Uuid
+  categoryId    String       @db.Uuid
+  category      MenuCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  name          String
+  description   String?
+  pricePaise    Int
+  stockQuantity Int?
+  isAvailable   Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  orderItems    OrderItem[]
+
+  @@index([categoryId, isAvailable])
+  @@map("menu_items")
+}
+
+model Order {
+  id                 String               @id @default(uuid()) @db.Uuid
+  customerId         String               @db.Uuid
+  customer           User                 @relation("CustomerOrders", fields: [customerId], references: [id], onDelete: Restrict)
+  restaurantId       String               @db.Uuid
+  restaurant         Restaurant           @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  riderId            String?              @db.Uuid
+  rider              User?                @relation("RiderOrders", fields: [riderId], references: [id], onDelete: SetNull)
+  totalAmountPaise   Int
+  status             OrderStatus          @default(PLACED)
+  deliveryAddress    String
+  notes              String?
+  rejectionReason    String?
+  cancellationReason String?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  items              OrderItem[]
+  statusHistory      OrderStatusHistory[]
+  idempotencyRecord  IdempotencyRecord?
+
+  @@index([customerId, createdAt])
+  @@index([restaurantId, status, createdAt])
+  @@index([riderId, status, createdAt])
+  @@index([status, createdAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id             String   @id @default(uuid()) @db.Uuid
+  orderId        String   @db.Uuid
+  order          Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItemId     String   @db.Uuid
+  menuItem       MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
+  itemName       String
+  quantity       Int
+  unitPricePaise Int
+  subtotalPaise  Int
+
+  @@index([orderId])
+  @@index([menuItemId])
+  @@map("order_items")
+}
+
+model OrderStatusHistory {
+  id             String       @id @default(uuid()) @db.Uuid
+  orderId        String       @db.Uuid
+  order          Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  previousStatus OrderStatus?
+  newStatus      OrderStatus
+  changedBy      String       @db.Uuid
+  changedByUser  User         @relation("OrderStatusChanger", fields: [changedBy], references: [id], onDelete: Restrict)
+  note           String?
+  createdAt      DateTime     @default(now())
+
+  @@index([orderId, createdAt])
+  @@map("order_status_history")
+}
+
+model IdempotencyRecord {
+  id             String            @id @default(uuid()) @db.Uuid
+  customerId     String            @db.Uuid
+  customer       User              @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  idempotencyKey String
+  requestHash    String
+  status         IdempotencyStatus @default(PROCESSING)
+  orderId        String?           @unique @db.Uuid
+  order          Order?            @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  statusCode     Int?
+  responseBody   Json?
+  expiresAt      DateTime
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@unique([customerId, idempotencyKey])
+  @@index([expiresAt])
+  @@map("idempotency_records")
 }
