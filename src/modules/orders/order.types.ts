@@ -76,3 +76,37 @@ export interface UpdateOrderStatusInput {
 export interface AssignRiderInput {
     riderId: string;
 }
+
+export interface ListOrdersQuery {
+    page: number;
+    limit: number;
+    status?: OrderStatus;
+    restaurantId?: string;
+}
+
+export interface OrderSummary {
+    id: string;
+    customerId: string;
+    restaurantId: string;
+    riderId: string | null;
+    totalAmountPaise: number;
+    status: OrderStatus;
+    deliveryAddress: string;
+    createdAt: Date;
+    updatedAt: Date;
+    restaurant: {
+        id: string;
+        name: string;
+    };
+    itemCount: number;
+}
+
+export interface PaginatedOrders {
+    items: OrderSummary[];
+    pagination: {
+        page: number;
+        limit: number;
+        total: number;
+        totalPages: number;
+    };
+}

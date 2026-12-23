@@ -59,3 +59,26 @@ export const ORDER_DETAIL_SELECT = {
         }
     }
 } as const;
+
+export const ORDER_SUMMARY_SELECT = {
+    id: true,
+    customerId: true,
+    restaurantId: true,
+    riderId: true,
+    totalAmountPaise: true,
+    status: true,
+    deliveryAddress: true,
+    createdAt: true,
+    updatedAt: true,
+    restaurant: {
+        select: {
+            id: true,
+            name: true
+        }
+    },
+    _count: {
+        select: {
+            items: true
+        }
+    }
+} as const;

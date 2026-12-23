@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { OrderStatus } from "../../generated/prisma/enums.js";
-import { uuidSchema } from "../../shared/schemas/common.schema.js";
+import { paginationQuerySchema, uuidSchema } from "../../shared/schemas/common.schema.js";
 import { MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } from "./order.constants.js";
 
 export const orderItemInputSchema = z.object({
@@ -61,4 +61,9 @@ export const updateOrderStatusSchema = z.object({
 
 export const assignRiderSchema = z.object({
     riderId: uuidSchema
+});
+
+export const listOrdersQuerySchema = paginationQuerySchema.extend({
+    status: z.nativeEnum(OrderStatus).optional(),
+    restaurantId: uuidSchema.optional()
 });

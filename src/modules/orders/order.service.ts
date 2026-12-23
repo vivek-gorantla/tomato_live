@@ -12,7 +12,8 @@ import { invalidateRestaurantMenuCache } from "../restaurants/restaurant.service
 import {
     IDEMPOTENCY_TTL_MS,
     ORDER_DETAIL_SELECT,
-    ORDER_ERROR_CODES
+    ORDER_ERROR_CODES,
+    ORDER_SUMMARY_SELECT
 } from "./order.constants.js";
 import {
     computeOrderRequestHash,
@@ -29,7 +30,9 @@ import type {
     CreateOrderInput,
     CreateOrderResponseBody,
     CreateOrderResult,
-    OrderDetail
+    ListOrdersQuery,
+    OrderDetail,
+    PaginatedOrders
 } from "./order.types.js";
 
 interface DecrementedMenuItemRow {
@@ -512,4 +515,98 @@ export async function assignRiderToOrder(
 
     logger.info({ orderId, riderId, assignedBy: actor.id }, "Rider assigned to order");
     return updatedOrder;
+}
+
+function buildOrderScopeWhere(actor: OrderActor): Prisma.OrderWhereInput {
+    switch (actor.role) {
+        case Role.ADMIN:
+            return {};
+        case Role.CUSTOMER:
+            return { customerId: actor.id };
+        case Role.RESTAURANT:
+            return { restaurant: { ownerId: actor.id } };
+        case Role.RIDER:
+            return { riderId: actor.id };
+    }
+}
+
+export async function listOrders(
+    actor: OrderActor,
+    query: ListOrdersQuery
+): Promise<PaginatedOrders> {
+    const where: Prisma.OrderWhereInput = {
+        ...buildOrderScopeWhere(actor),
+        ...(query.status !== undefined ? { status: query.status } : {}),
+        ...(query.restaurantId !== undefined ? { restaurantId: query.restaurantId } : {})
+    };
+
+    const skip = (query.page - 1) * query.limit;
+
+    const [rows, total] = await Promise.all([
+        prisma.order.findMany({
+            where,
+            select: ORDER_SUMMARY_SELECT,
+            orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+            skip,
+            take: query.limit
+        }),
+        prisma.order.count({ where })
+    ]);
+
+    const items = rows.map(({ _count, ...row }) => ({
+        ...row,
+        itemCount: _count.items
+    }));
+
+    return {
+        items,
+        pagination: {
+            page: query.page,
+            limit: query.limit,
+            total,
+            totalPages: Math.ceil(total / query.limit)
+        }
+    };
+}
+
+export async function getOrderById(
+    orderId: string,
+    actor: OrderActor
+): Promise<OrderDetail> {
+    const row = await prisma.order.findUnique({
+        where: { id: orderId },
+        select: {
+            ...ORDER_DETAIL_SELECT,
+            restaurant: {
+                select: {
+                    ownerId: true
+                }
+            }
+        }
+    });
+
+    if (!row) {
+        throw new AppError(404, "Order not found", ORDER_ERROR_CODES.ORDER_NOT_FOUND);
+    }
+
+    const canView =
+        actor.role === Role.ADMIN ||
+        (actor.role === Role.CUSTOMER && row.customerId === actor.id) ||
+        (actor.role === Role.RESTAURANT && row.restaurant.ownerId === actor.id) ||
+        (actor.role === Role.RIDER && row.riderId !== null && row.riderId === actor.id);
+
+    if (!canView) {
+        logger.warn(
+            { orderId, actorId: actor.id, actorRole: actor.role },
+            "Security event: unauthorized order read attempt"
+        );
+        throw new AppError(
+            403,
+            "You do not have permission to view this order",
+            ORDER_ERROR_CODES.ORDER_FORBIDDEN
+        );
+    }
+
+    const { restaurant: _restaurant, ...order } = row;
+    return order;
 }

@@ -12,12 +12,15 @@ import { idempotencyKeySchema } from "./order.schema.js";
 import {
     assignRiderToOrder,
     createOrder,
+    getOrderById,
+    listOrders,
     transitionOrderStatus
 } from "./order.service.js";
 import type {
     AcceptOrderInput,
     AssignRiderInput,
     CreateOrderInput,
+    ListOrdersQuery,
     ReasonActionInput,
     UpdateOrderStatusInput
 } from "./order.types.js";
@@ -62,6 +65,35 @@ export async function createOrderHandler(req: Request, res: Response): Promise<v
     }
 
     res.status(result.statusCode).json(result.body);
+}
+
+export async function listOrdersHandler(req: Request, res: Response): Promise<void> {
+    if (!req.user) {
+        throw new AppError(401, "Authentication required", AUTH_ERROR_CODES.UNAUTHENTICATED);
+    }
+
+    const query = res.locals.query as ListOrdersQuery;
+    const result = await listOrders({ id: req.user.id, role: req.user.role }, query);
+
+    res.status(200).json({
+        success: true,
+        data: result.items,
+        pagination: result.pagination
+    });
+}
+
+export async function getOrderByIdHandler(req: Request, res: Response): Promise<void> {
+    if (!req.user) {
+        throw new AppError(401, "Authentication required", AUTH_ERROR_CODES.UNAUTHENTICATED);
+    }
+
+    const { id } = res.locals.params as IdParam;
+    const order = await getOrderById(id, { id: req.user.id, role: req.user.role });
+
+    res.status(200).json({
+        success: true,
+        data: { order }
+    });
 }
 
 export async function acceptOrderHandler(req: Request, res: Response): Promise<void> {
