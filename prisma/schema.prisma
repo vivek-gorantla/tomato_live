@@ -55,6 +55,14 @@ enum RiderStatus {
   ON_DELIVERY
 }
 
+enum DeliveryOfferStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CANCELLED
+}
+
 model User {
   id                 String               @id @default(uuid()) @db.Uuid
   name               String
@@ -74,6 +82,7 @@ model User {
   orderStatusChanges OrderStatusHistory[] @relation("OrderStatusChanger")
   idempotencyRecords IdempotencyRecord[]
   riderProfiles      RiderProfile?
+  deliveryOffers     DeliveryOffer[]      @relation("RiderDeliveryOffers")
 
   @@map("users")
 }
@@ -170,6 +179,7 @@ model Order {
   items              OrderItem[]
   statusHistory      OrderStatusHistory[]
   idempotencyRecord  IdempotencyRecord?
+  deliveryOffers     DeliveryOffer[]
 
   @@index([customerId, createdAt])
   @@index([restaurantId, status, createdAt])
@@ -241,4 +251,25 @@ model RiderProfile {
   updatedAt           DateTime    @updatedAt
 
   @@map("rider_profiles")
+}
+
+model DeliveryOffer {
+  id String @id @default(uuid()) @db.Uuid
+
+  orderId String @db.Uuid
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  riderId String @db.Uuid
+  rider   User   @relation("RiderDeliveryOffers", fields: [riderId], references: [id], onDelete: Restrict)
+
+  status      DeliveryOfferStatus @default(PENDING)
+  expiresAt   DateTime
+  respondedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([riderId, status, expiresAt])
+  @@index([orderId, status])
+  @@map("delivery_offers")
 }
