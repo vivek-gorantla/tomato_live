@@ -13,3 +13,16 @@ export interface EligibleRider extends NearByRider {
     activeOrderCount: number;
     availableCapacity: number;
 }
+
+export interface CreateDeliveryOfferInput {
+    orderId: string;
+    riderId: string;
+}
+
+export interface DeliveryOfferResult {
+    id: string;
+    orderId: string;
+    riderId: string;
+    status: "PENDING";
+    expiresAt: Date;
+}
