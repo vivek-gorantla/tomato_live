@@ -1,0 +1,31 @@
+import { Router } from "express";
+import { Role } from "../../generated/prisma/enums.js";
+import { authenticate } from "../../middleware/authenticate.js";
+import { authorize } from "../../middleware/authorize.js";
+import { validateBody } from "../../shared/utils/validate.js";
+import {
+    createRiderProfileSchema,
+    updateRiderStatusSchema
+} from "./rider.schema.js";
+import {
+    createRiderProfileHandler,
+    updateRiderAvailabilityHandler
+} from "./rider.controller.js";
+
+export const riderRoutes = Router();
+
+riderRoutes.post(
+    "/profile",
+    authenticate,
+    authorize(Role.RIDER),
+    validateBody(createRiderProfileSchema),
+    createRiderProfileHandler
+);
+
+riderRoutes.patch(
+    "/availability",
+    authenticate,
+    authorize(Role.RIDER),
+    validateBody(updateRiderStatusSchema),
+    updateRiderAvailabilityHandler
+);
