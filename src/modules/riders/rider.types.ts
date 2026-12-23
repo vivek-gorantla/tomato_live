@@ -25,3 +25,20 @@ export interface CreateRiderProfileInput {
 export interface ChangeRiderStatusInput {
     status: Extract<RiderStatus, "AVAILABLE" | "OFFLINE">;
 }
+
+export interface RiderLocation {
+    latitude: number;
+    longitude: number;
+}
+
+export interface UpdateRiderLocationInput {
+    latitude: number;
+    longitude: number;
+}
+
+export interface RiderLocationResponse {
+    riderId: string;
+    latitude: number;
+    longitude: number;
+    updatedAt: string;
+}

@@ -2,13 +2,17 @@ import { Prisma } from "../../generated/prisma/client.js";
 import { RiderStatus, Role } from "../../generated/prisma/enums.js";
 import { prisma } from "../../config/database.js";
 import { logger } from "../../config/logger.js";
+import { redis } from "../../config/redis.js";
 import { AppError } from "../../shared/errors/app-error.js";
-import { RIDER_ERROR_CODES, RIDER_PROFILE_SELECT } from "./rider.constants.js";
+import { RIDER_ERROR_CODES, RIDER_PROFILE_SELECT, RIDER_REDIS_KEYS } from "./rider.constants.js";
 import type {
     ChangeRiderStatusInput,
     CreateRiderProfileInput,
     RiderActor,
-    RiderProfile
+    RiderProfile,
+    UpdateRiderLocationInput,
+    RiderLocationResponse
+
 } from "./rider.types.js";
 
 function isUniqueConstraintError(error: unknown): boolean {
@@ -144,5 +148,61 @@ export async function updateRiderAvailability(
 
     return {
         status: input.status
+    };
+}
+
+export async function updateRiderLocation(
+    actor: RiderActor,
+    input: UpdateRiderLocationInput
+): Promise<RiderLocationResponse> {
+    verifyRiderRole(actor);
+
+    const rider = await prisma.riderProfile.findUnique({
+        where: { userId: actor.id },
+        select: {
+            id: true,
+            status: true
+        }
+    });
+
+    if (!rider) {
+        throw new AppError(
+            404,
+            "Rider profile not found",
+            RIDER_ERROR_CODES.RIDER_PROFILE_NOT_FOUND
+        );
+    }
+
+    if (rider.status === RiderStatus.OFFLINE) {
+        throw new AppError(
+            409,
+            "You must be online to update your location",
+            RIDER_ERROR_CODES.RIDER_NOT_ONLINE
+        );
+    }
+
+    const updatedAt = new Date();
+
+    await redis.geoadd(
+        RIDER_REDIS_KEYS.LOCATIONS,
+        input.longitude,
+        input.latitude,
+        rider.id
+    );
+
+    logger.debug(
+        {
+            riderProfileId: rider.id,
+            userId: actor.id,
+            status: rider.status
+        },
+        "Rider location updated"
+    );
+
+    return {
+        riderId: rider.id,
+        latitude: input.latitude,
+        longitude: input.longitude,
+        updatedAt: updatedAt.toISOString()
     };
 }
