@@ -11,6 +11,7 @@ import { AppError } from "../../shared/errors/app-error.js";
 import { invalidateRestaurantMenuCache } from "../restaurants/restaurant.service.js";
 import {
     IDEMPOTENCY_TTL_MS,
+    MAX_ORDER_AMOUNT_PAISE,
     ORDER_DETAIL_SELECT,
     ORDER_ERROR_CODES,
     ORDER_SUMMARY_SELECT
@@ -211,6 +212,19 @@ export async function createOrder(
                 const unitPricePaise = lockedItem.pricePaise;
                 const subtotalPaise = unitPricePaise * item.quantity;
                 totalAmountPaise += subtotalPaise;
+
+                if (
+                    !Number.isSafeInteger(subtotalPaise) ||
+                    subtotalPaise > MAX_ORDER_AMOUNT_PAISE ||
+                    !Number.isSafeInteger(totalAmountPaise) ||
+                    totalAmountPaise > MAX_ORDER_AMOUNT_PAISE
+                ) {
+                    throw new AppError(
+                        400,
+                        "Order amount exceeds maximum supported limit",
+                        ORDER_ERROR_CODES.ORDER_AMOUNT_LIMIT_EXCEEDED
+                    );
+                }
 
                 orderItemSnapshots.push({
                     menuItemId: lockedItem.id,
