@@ -9,6 +9,7 @@ import {
 } from "./rider.schema.js";
 import {
     createRiderProfileHandler,
+    getRiderCapacityHandler,
     recordRiderHeartbeatHandler,
     updateRiderAvailabilityHandler
 } from "./rider.controller.js";
@@ -36,4 +37,11 @@ riderRoutes.post(
     authenticate,
     authorize(Role.RIDER),
     recordRiderHeartbeatHandler
+);
+
+riderRoutes.get(
+    "/capacity",
+    authenticate,
+    authorize(Role.RIDER),
+    getRiderCapacityHandler
 );

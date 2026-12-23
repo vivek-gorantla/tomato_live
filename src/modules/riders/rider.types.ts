@@ -49,3 +49,23 @@ export interface RiderHeartbeatResponse {
     status: "ACTIVE";
     expiresIn: number;
 }
+
+export interface RiderCapacityResponse {
+    riderId: string;
+    maxCapacity: number;
+    activeDeliveries: number;
+    availableCapacity: number;
+    canAcceptDelivery: boolean;
+}
+
+export type RiderEligibilityReason =
+    | "RIDER_PROFILE_NOT_FOUND"
+    | "RIDER_OFFLINE"
+    | "RIDER_INACTIVE"
+    | "RIDER_CAPACITY_FULL";
+
+export interface RiderEligibilityResponse {
+    eligible: boolean;
+    reason?: RiderEligibilityReason;
+    availableCapacity: number;
+}

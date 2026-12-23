@@ -1,10 +1,12 @@
 import { Prisma } from "../../generated/prisma/client.js";
-import { RiderStatus, Role } from "../../generated/prisma/enums.js";
+import { OrderStatus, RiderStatus, Role } from "../../generated/prisma/enums.js";
 import { prisma } from "../../config/database.js";
 import { logger } from "../../config/logger.js";
 import { redis } from "../../config/redis.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import {
+    RIDER_ACTIVE_ORDER_STATUSES,
+    RIDER_CAPACITY_CONFIG,
     RIDER_ERROR_CODES,
     RIDER_HEARTBEAT_TTL_SECONDS,
     RIDER_PROFILE_SELECT,
@@ -14,7 +16,9 @@ import type {
     ChangeRiderStatusInput,
     CreateRiderProfileInput,
     RiderActor,
+    RiderCapacityResponse,
     RiderConnectivityStatus,
+    RiderEligibilityResponse,
     RiderHeartbeatResponse,
     RiderLocationResponse,
     RiderProfile,
@@ -307,5 +311,105 @@ export async function updateRiderLocation(
         latitude: input.latitude,
         longitude: input.longitude,
         updatedAt: updatedAt.toISOString()
+    };
+}
+
+async function countActiveDeliveries(riderUserId: string): Promise<number> {
+    return prisma.order.count({
+        where: {
+            riderId: riderUserId,
+            status: {
+                in: [...RIDER_ACTIVE_ORDER_STATUSES] as OrderStatus[]
+            }
+        }
+    });
+}
+
+function computeAvailableCapacity(activeDeliveries: number): number {
+    return Math.max(0, RIDER_CAPACITY_CONFIG.MAX_CONCURRENT_DELIVERIES - activeDeliveries);
+}
+
+export async function getRiderCapacity(
+    actor: RiderActor
+): Promise<RiderCapacityResponse> {
+    verifyRiderRole(actor);
+
+    const rider = await prisma.riderProfile.findUnique({
+        where: { userId: actor.id },
+        select: { id: true }
+    });
+
+    if (!rider) {
+        throw new AppError(
+            404,
+            "Rider profile not found",
+            RIDER_ERROR_CODES.RIDER_PROFILE_NOT_FOUND
+        );
+    }
+
+    const activeDeliveries = await countActiveDeliveries(actor.id);
+    const maxCapacity = RIDER_CAPACITY_CONFIG.MAX_CONCURRENT_DELIVERIES;
+    const availableCapacity = computeAvailableCapacity(activeDeliveries);
+
+    return {
+        riderId: rider.id,
+        maxCapacity,
+        activeDeliveries,
+        availableCapacity,
+        canAcceptDelivery: availableCapacity > 0
+    };
+}
+
+export async function isRiderEligibleForDelivery(
+    riderUserId: string
+): Promise<RiderEligibilityResponse> {
+    const rider = await prisma.riderProfile.findUnique({
+        where: { userId: riderUserId },
+        select: {
+            id: true,
+            status: true
+        }
+    });
+
+    if (!rider) {
+        return {
+            eligible: false,
+            reason: "RIDER_PROFILE_NOT_FOUND",
+            availableCapacity: 0
+        };
+    }
+
+    if (rider.status === RiderStatus.OFFLINE) {
+        return {
+            eligible: false,
+            reason: "RIDER_OFFLINE",
+            availableCapacity: 0
+        };
+    }
+
+    const isActive = await isRiderHeartbeatActive(rider.id);
+
+    if (!isActive) {
+        return {
+            eligible: false,
+            reason: "RIDER_INACTIVE",
+            availableCapacity: 0
+        };
+    }
+
+    const activeDeliveries = await countActiveDeliveries(riderUserId);
+    const availableCapacity = computeAvailableCapacity(activeDeliveries);
+
+    if (availableCapacity === 0) {
+        return {
+            eligible: false,
+            reason: "RIDER_CAPACITY_FULL",
+            availableCapacity: 0
+        };
+    }
+
+    return {
+        eligible: true,
+        availableCapacity
     };
 }

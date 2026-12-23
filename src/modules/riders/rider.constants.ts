@@ -33,3 +33,17 @@ export const RIDER_REDIS_KEYS = {
 
 // Redis GEOADD uses Web Mercator projection, which rejects latitudes outside this range.
 export const MAX_REDIS_GEO_LATITUDE = 85.05112878;
+
+
+
+export const RIDER_CAPACITY_CONFIG = {
+    MAX_CONCURRENT_DELIVERIES: 2
+} as const;
+
+export const RIDER_ACTIVE_ORDER_STATUSES = [
+    "PLACED",
+    "CONFIRMED",
+    "PREPARING",
+    "READY_FOR_PICKUP",
+    "OUT_FOR_DELIVERY"
+] as const;
