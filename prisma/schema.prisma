@@ -49,6 +49,12 @@ enum IdempotencyStatus {
   COMPLETED
 }
 
+enum RiderStatus {
+  OFFLINE
+  AVAILABLE
+  ON_DELIVERY
+}
+
 model User {
   id                 String               @id @default(uuid()) @db.Uuid
   name               String
@@ -67,6 +73,7 @@ model User {
   riderOrders        Order[]              @relation("RiderOrders")
   orderStatusChanges OrderStatusHistory[] @relation("OrderStatusChanger")
   idempotencyRecords IdempotencyRecord[]
+  riderProfiles      RiderProfile?
 
   @@map("users")
 }
@@ -220,4 +227,18 @@ model IdempotencyRecord {
   @@unique([customerId, idempotencyKey])
   @@index([expiresAt])
   @@map("idempotency_records")
+}
+
+model RiderProfile {
+  id                  String      @id @default(uuid()) @db.Uuid
+  userId              String      @unique @db.Uuid
+  user                User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  licenceNumber       String      @unique
+  vehicleModel        String
+  vehicleRegistration String?     @unique
+  status              RiderStatus @default(OFFLINE)
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  @@map("rider_profiles")
 }
