@@ -6,6 +6,7 @@ import cookieParser from "cookie-parser";
 import { env } from "./config/env.js";
 import { healthRoutes } from "./routes/health.routes.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
+import { restaurantRoutes } from "./modules/restaurants/restaurant.routes.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFound } from "./middleware/not-found.js";
 import { requestLogger } from "./middleware/request-logger.js";
@@ -45,6 +46,7 @@ app.use("/api", globalLimiter);
 
 app.use("/api/v1/health", healthRoutes);
 app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/restaurants", restaurantRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
