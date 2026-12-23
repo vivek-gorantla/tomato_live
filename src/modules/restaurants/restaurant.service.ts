@@ -67,11 +67,11 @@ export async function listActiveRestaurants(
         isActive: true,
         ...(query.search
             ? {
-                  OR: [
-                      { name: { contains: query.search, mode: "insensitive" as const } },
-                      { address: { contains: query.search, mode: "insensitive" as const } }
-                  ]
-              }
+                OR: [
+                    { name: { contains: query.search, mode: "insensitive" as const } },
+                    { address: { contains: query.search, mode: "insensitive" as const } }
+                ]
+            }
             : {})
     };
 

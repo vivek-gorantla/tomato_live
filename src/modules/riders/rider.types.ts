@@ -42,3 +42,10 @@ export interface RiderLocationResponse {
     longitude: number;
     updatedAt: string;
 }
+
+export type RiderConnectivityStatus = "ACTIVE" | "STALE";
+
+export interface RiderHeartbeatResponse {
+    status: "ACTIVE";
+    expiresIn: number;
+}

@@ -4,15 +4,21 @@ import { prisma } from "../../config/database.js";
 import { logger } from "../../config/logger.js";
 import { redis } from "../../config/redis.js";
 import { AppError } from "../../shared/errors/app-error.js";
-import { RIDER_ERROR_CODES, RIDER_PROFILE_SELECT, RIDER_REDIS_KEYS } from "./rider.constants.js";
+import {
+    RIDER_ERROR_CODES,
+    RIDER_HEARTBEAT_TTL_SECONDS,
+    RIDER_PROFILE_SELECT,
+    RIDER_REDIS_KEYS
+} from "./rider.constants.js";
 import type {
     ChangeRiderStatusInput,
     CreateRiderProfileInput,
     RiderActor,
+    RiderConnectivityStatus,
+    RiderHeartbeatResponse,
+    RiderLocationResponse,
     RiderProfile,
-    UpdateRiderLocationInput,
-    RiderLocationResponse
-
+    UpdateRiderLocationInput
 } from "./rider.types.js";
 
 function isUniqueConstraintError(error: unknown): boolean {
@@ -82,6 +88,95 @@ export async function createRiderProfile(
     }
 }
 
+async function refreshRiderHeartbeatKey(riderId: string): Promise<void> {
+    await redis.set(
+        RIDER_REDIS_KEYS.heartbeat(riderId),
+        Date.now().toString(),
+        "EX",
+        RIDER_HEARTBEAT_TTL_SECONDS
+    );
+}
+
+async function initRiderHeartbeatBestEffort(riderId: string): Promise<void> {
+    try {
+        await refreshRiderHeartbeatKey(riderId);
+    } catch (error) {
+        logger.warn(
+            { err: error, riderProfileId: riderId },
+            "Failed to initialize rider heartbeat key in Redis"
+        );
+    }
+}
+
+async function clearRiderHeartbeatKey(riderId: string): Promise<void> {
+    try {
+        await redis.del(RIDER_REDIS_KEYS.heartbeat(riderId));
+    } catch (error) {
+        logger.warn(
+            { err: error, riderProfileId: riderId },
+            "Failed to clear rider heartbeat key in Redis"
+        );
+    }
+}
+
+export async function isRiderHeartbeatActive(riderId: string): Promise<boolean> {
+    const exists = await redis.exists(RIDER_REDIS_KEYS.heartbeat(riderId));
+    return exists === 1;
+}
+
+export async function getRiderConnectivityStatus(
+    riderId: string
+): Promise<RiderConnectivityStatus> {
+    const isActive = await isRiderHeartbeatActive(riderId);
+    return isActive ? "ACTIVE" : "STALE";
+}
+
+export async function recordRiderHeartbeat(
+    actor: RiderActor
+): Promise<RiderHeartbeatResponse> {
+    verifyRiderRole(actor);
+
+    const rider = await prisma.riderProfile.findUnique({
+        where: { userId: actor.id },
+        select: {
+            id: true,
+            status: true
+        }
+    });
+
+    if (!rider) {
+        throw new AppError(
+            404,
+            "Rider profile not found",
+            RIDER_ERROR_CODES.RIDER_PROFILE_NOT_FOUND
+        );
+    }
+
+    if (rider.status === RiderStatus.OFFLINE) {
+        throw new AppError(
+            409,
+            "You must be online to send a heartbeat",
+            RIDER_ERROR_CODES.RIDER_NOT_ONLINE
+        );
+    }
+
+    await refreshRiderHeartbeatKey(rider.id);
+
+    logger.debug(
+        {
+            riderProfileId: rider.id,
+            userId: actor.id,
+            status: rider.status
+        },
+        "Rider heartbeat recorded"
+    );
+
+    return {
+        status: "ACTIVE",
+        expiresIn: RIDER_HEARTBEAT_TTL_SECONDS
+    };
+}
+
 export async function updateRiderAvailability(
     actor: RiderActor,
     input: ChangeRiderStatusInput
@@ -134,6 +229,12 @@ export async function updateRiderAvailability(
             "Rider availability changed concurrently",
             RIDER_ERROR_CODES.RIDER_STATUS_UPDATE_CONFLICT
         );
+    }
+
+    if (input.status === RiderStatus.AVAILABLE) {
+        await initRiderHeartbeatBestEffort(riderProfile.id);
+    } else if (input.status === RiderStatus.OFFLINE) {
+        await clearRiderHeartbeatKey(riderProfile.id);
     }
 
     logger.info(
@@ -189,6 +290,8 @@ export async function updateRiderLocation(
         input.latitude,
         rider.id
     );
+
+    await refreshRiderHeartbeatKey(rider.id);
 
     logger.debug(
         {

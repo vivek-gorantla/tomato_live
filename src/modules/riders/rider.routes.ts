@@ -9,6 +9,7 @@ import {
 } from "./rider.schema.js";
 import {
     createRiderProfileHandler,
+    recordRiderHeartbeatHandler,
     updateRiderAvailabilityHandler
 } from "./rider.controller.js";
 
@@ -28,4 +29,11 @@ riderRoutes.patch(
     authorize(Role.RIDER),
     validateBody(updateRiderStatusSchema),
     updateRiderAvailabilityHandler
+);
+
+riderRoutes.post(
+    "/heartbeat",
+    authenticate,
+    authorize(Role.RIDER),
+    recordRiderHeartbeatHandler
 );

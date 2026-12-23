@@ -3,6 +3,7 @@ import { AppError } from "../../shared/errors/app-error.js";
 import { AUTH_ERROR_CODES } from "../auth/auth.constants.js";
 import {
     createRiderProfile,
+    recordRiderHeartbeat,
     updateRiderAvailability
 } from "./rider.service.js";
 import type {
@@ -42,5 +43,25 @@ export async function updateRiderAvailabilityHandler(
     res.status(200).json({
         success: true,
         data: result
+    });
+}
+
+export async function recordRiderHeartbeatHandler(
+    req: Request,
+    res: Response
+): Promise<void> {
+    if (!req.user) {
+        throw new AppError(401, "Authentication required", AUTH_ERROR_CODES.UNAUTHENTICATED);
+    }
+
+    const data = await recordRiderHeartbeat({
+        id: req.user.id,
+        role: req.user.role
+    });
+
+    res.status(200).json({
+        success: true,
+        message: "Heartbeat received",
+        data
     });
 }

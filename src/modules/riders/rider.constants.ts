@@ -23,8 +23,12 @@ export const RIDER_PROFILE_SELECT = {
 } as const;
 
 
+export const RIDER_HEARTBEAT_INTERVAL_SECONDS = 15;
+export const RIDER_HEARTBEAT_TTL_SECONDS = 60;
+
 export const RIDER_REDIS_KEYS = {
-    LOCATIONS: "riders:locations"
+    LOCATIONS: "riders:locations",
+    heartbeat: (riderId: string) => `riders:heartbeat:${riderId}`
 } as const;
 
 // Redis GEOADD uses Web Mercator projection, which rejects latitudes outside this range.
