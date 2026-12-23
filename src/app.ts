@@ -6,6 +6,8 @@ import cookieParser from "cookie-parser";
 import { env } from "./config/env.js";
 import { healthRoutes } from "./routes/health.routes.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
+import { restaurantRoutes } from "./modules/restaurants/restaurant.routes.js";
+import { orderRoutes } from "./modules/orders/order.routes.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFound } from "./middleware/not-found.js";
 import { requestLogger } from "./middleware/request-logger.js";
@@ -34,7 +36,7 @@ app.use(
         },
         credentials: true,
         methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allowedHeaders: ["Content-Type", "Authorization", "X-Request-ID"]
+        allowedHeaders: ["Content-Type", "Authorization", "X-Request-ID", "Idempotency-Key"]
     })
 );
 app.use(express.json({ limit: "1mb" }));
@@ -45,6 +47,8 @@ app.use("/api", globalLimiter);
 
 app.use("/api/v1/health", healthRoutes);
 app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/restaurants", restaurantRoutes);
+app.use("/api/v1/orders", orderRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
