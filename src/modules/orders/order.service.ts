@@ -1,5 +1,10 @@
 import { Prisma } from "../../generated/prisma/client.js";
-import { IdempotencyStatus, OrderStatus } from "../../generated/prisma/enums.js";
+import {
+    IdempotencyStatus,
+    OrderStatus,
+    Role,
+    UserStatus
+} from "../../generated/prisma/enums.js";
 import { prisma } from "../../config/database.js";
 import { logger } from "../../config/logger.js";
 import { AppError } from "../../shared/errors/app-error.js";
@@ -14,10 +19,17 @@ import {
     findAndResolveIdempotencyRecord,
     mergeAndSortOrderItems
 } from "./idempotency.service.js";
+import {
+    assertOrderTransitionAllowed,
+    RESTOCKING_TARGET_STATUSES,
+    TERMINAL_ORDER_STATUSES,
+    type OrderActor
+} from "./order.state-machine.js";
 import type {
     CreateOrderInput,
     CreateOrderResponseBody,
-    CreateOrderResult
+    CreateOrderResult,
+    OrderDetail
 } from "./order.types.js";
 
 interface DecrementedMenuItemRow {
@@ -290,4 +302,214 @@ export async function createOrder(
         }
         throw error;
     }
+}
+
+export async function transitionOrderStatus(params: {
+    orderId: string;
+    targetStatus: OrderStatus;
+    actor: OrderActor;
+    note?: string | null;
+    reason?: string | null;
+}): Promise<OrderDetail> {
+    const { orderId, targetStatus, actor, note = null, reason = null } = params;
+
+    let restockedRestaurantId: string | null = null;
+
+    const updatedOrder = await prisma.$transaction(async (tx) => {
+        const currentOrder = await tx.order.findUnique({
+            where: { id: orderId },
+            select: {
+                id: true,
+                status: true,
+                customerId: true,
+                restaurantId: true,
+                riderId: true,
+                restaurant: {
+                    select: {
+                        ownerId: true
+                    }
+                },
+                items: {
+                    orderBy: { menuItemId: "asc" },
+                    select: {
+                        menuItemId: true,
+                        quantity: true
+                    }
+                }
+            }
+        });
+
+        if (!currentOrder) {
+            throw new AppError(404, "Order not found", ORDER_ERROR_CODES.ORDER_NOT_FOUND);
+        }
+
+        assertOrderTransitionAllowed(
+            {
+                id: currentOrder.id,
+                status: currentOrder.status,
+                customerId: currentOrder.customerId,
+                restaurantOwnerId: currentOrder.restaurant.ownerId,
+                riderId: currentOrder.riderId
+            },
+            targetStatus,
+            actor
+        );
+
+        // Optimistic compare-and-swap ensures concurrent transitions cannot double-apply or double-restock.
+        const updated = await tx.order.updateMany({
+            where: {
+                id: orderId,
+                status: currentOrder.status
+            },
+            data: {
+                status: targetStatus,
+                ...(targetStatus === OrderStatus.REJECTED && reason !== null
+                    ? { rejectionReason: reason }
+                    : {}),
+                ...(targetStatus === OrderStatus.CANCELLED && reason !== null
+                    ? { cancellationReason: reason }
+                    : {})
+            }
+        });
+
+        if (updated.count !== 1) {
+            throw new AppError(
+                409,
+                "Order status was modified concurrently. Please refresh and retry.",
+                ORDER_ERROR_CODES.ORDER_STATUS_CONFLICT
+            );
+        }
+
+        const historyNote =
+            note ?? reason ?? `Status changed from ${currentOrder.status} to ${targetStatus}`;
+
+        await tx.orderStatusHistory.create({
+            data: {
+                orderId,
+                previousStatus: currentOrder.status,
+                newStatus: targetStatus,
+                changedBy: actor.id,
+                note: historyNote
+            }
+        });
+
+        // Restore finite stock quantities atomically when rejecting or cancelling.
+        // Items are already sorted by menuItemId for consistent lock ordering.
+        if (RESTOCKING_TARGET_STATUSES.has(targetStatus)) {
+            let restoredAnyFiniteStock = false;
+
+            for (const item of currentOrder.items) {
+                const rows = await tx.$queryRaw<Array<{ id: string }>>`
+                    UPDATE "menu_items"
+                    SET "stockQuantity" = "stockQuantity" + ${item.quantity}::integer,
+                        "updatedAt" = NOW()
+                    WHERE "id" = ${item.menuItemId}::uuid
+                      AND "stockQuantity" IS NOT NULL
+                    RETURNING "id"
+                `;
+                if (rows.length > 0) {
+                    restoredAnyFiniteStock = true;
+                }
+            }
+
+            if (restoredAnyFiniteStock) {
+                restockedRestaurantId = currentOrder.restaurantId;
+            }
+        }
+
+        return tx.order.findUniqueOrThrow({
+            where: { id: orderId },
+            select: ORDER_DETAIL_SELECT
+        });
+    });
+
+    if (restockedRestaurantId) {
+        await invalidateRestaurantMenuCache(restockedRestaurantId);
+    }
+
+    logger.info(
+        {
+            orderId,
+            newStatus: targetStatus,
+            actorId: actor.id,
+            actorRole: actor.role
+        },
+        "Order status transitioned"
+    );
+
+    return updatedOrder;
+}
+
+export async function assignRiderToOrder(
+    orderId: string,
+    riderId: string,
+    actor: OrderActor
+): Promise<OrderDetail> {
+    const rider = await prisma.user.findUnique({
+        where: { id: riderId },
+        select: { id: true, role: true, status: true }
+    });
+
+    if (!rider || rider.role !== Role.RIDER || rider.status !== UserStatus.ACTIVE) {
+        throw new AppError(
+            400,
+            "Rider must be an active user with RIDER role",
+            ORDER_ERROR_CODES.INVALID_RIDER
+        );
+    }
+
+    const terminalStatuses = Array.from(TERMINAL_ORDER_STATUSES);
+
+    const updatedOrder = await prisma.$transaction(async (tx) => {
+        const currentOrder = await tx.order.findUnique({
+            where: { id: orderId },
+            select: { id: true, status: true }
+        });
+
+        if (!currentOrder) {
+            throw new AppError(404, "Order not found", ORDER_ERROR_CODES.ORDER_NOT_FOUND);
+        }
+
+        if (TERMINAL_ORDER_STATUSES.has(currentOrder.status)) {
+            throw new AppError(
+                409,
+                `Cannot assign a rider to an order in ${currentOrder.status} status`,
+                ORDER_ERROR_CODES.RIDER_ASSIGNMENT_NOT_ALLOWED
+            );
+        }
+
+        const updated = await tx.order.updateMany({
+            where: {
+                id: orderId,
+                status: { notIn: terminalStatuses }
+            },
+            data: { riderId }
+        });
+
+        if (updated.count !== 1) {
+            throw new AppError(
+                409,
+                "Order status was modified concurrently. Please refresh and retry.",
+                ORDER_ERROR_CODES.ORDER_STATUS_CONFLICT
+            );
+        }
+
+        await tx.orderStatusHistory.create({
+            data: {
+                orderId,
+                previousStatus: currentOrder.status,
+                newStatus: currentOrder.status,
+                changedBy: actor.id,
+                note: `Assigned rider ${riderId}`
+            }
+        });
+
+        return tx.order.findUniqueOrThrow({
+            where: { id: orderId },
+            select: ORDER_DETAIL_SELECT
+        });
+    });
+
+    logger.info({ orderId, riderId, assignedBy: actor.id }, "Rider assigned to order");
+    return updatedOrder;
 }

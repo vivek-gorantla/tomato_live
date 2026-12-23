@@ -59,3 +59,20 @@ export interface CreateOrderResult {
     body: CreateOrderResponseBody;
     replayed: boolean;
 }
+
+export interface AcceptOrderInput {
+    note?: string | null;
+}
+
+export interface ReasonActionInput {
+    reason?: string | null;
+}
+
+export interface UpdateOrderStatusInput {
+    status: OrderStatus;
+    note?: string | null;
+}
+
+export interface AssignRiderInput {
+    riderId: string;
+}

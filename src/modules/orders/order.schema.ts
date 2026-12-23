@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OrderStatus } from "../../generated/prisma/enums.js";
 import { uuidSchema } from "../../shared/schemas/common.schema.js";
 import { MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } from "./order.constants.js";
 
@@ -34,3 +35,30 @@ export const idempotencyKeySchema = z
         /^[\x21-\x7E]+$/,
         "Idempotency-Key must contain only printable ASCII characters without spaces"
     );
+
+export const acceptOrderSchema = z
+    .object({
+        note: z.string().trim().max(500).nullable().optional()
+    })
+    .default({});
+
+export const reasonActionSchema = z
+    .object({
+        reason: z.string().trim().min(1).max(500).nullable().optional()
+    })
+    .default({});
+
+export const updateOrderStatusSchema = z.object({
+    status: z.enum([
+        OrderStatus.CONFIRMED,
+        OrderStatus.PREPARING,
+        OrderStatus.READY_FOR_PICKUP,
+        OrderStatus.OUT_FOR_DELIVERY,
+        OrderStatus.DELIVERED
+    ]),
+    note: z.string().trim().max(500).nullable().optional()
+});
+
+export const assignRiderSchema = z.object({
+    riderId: uuidSchema
+});
