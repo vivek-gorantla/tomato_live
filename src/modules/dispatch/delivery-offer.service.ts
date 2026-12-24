@@ -19,8 +19,6 @@ import type {
 } from "./dispatch.types.js";
 
 const DISPATCHABLE_ORDER_STATUSES: ReadonlySet<OrderStatus> = new Set([
-    OrderStatus.CONFIRMED,
-    OrderStatus.PREPARING,
     OrderStatus.READY_FOR_PICKUP
 ]);
 

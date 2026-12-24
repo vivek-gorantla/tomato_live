@@ -188,7 +188,7 @@ describe("createDeliveryOffer Integration", () => {
     });
 
     it("rejects duplicate active PENDING offer for the same order", async () => {
-        const orderId = await createOrder(OrderStatus.CONFIRMED);
+        const orderId = await createOrder(OrderStatus.READY_FOR_PICKUP);
 
         await createDeliveryOffer({ orderId, riderId: eligibleRider.userId });
 
@@ -201,7 +201,7 @@ describe("createDeliveryOffer Integration", () => {
     });
 
     it("prevents two concurrent offers for the same order", async () => {
-        const orderId = await createOrder(OrderStatus.PREPARING);
+        const orderId = await createOrder(OrderStatus.READY_FOR_PICKUP);
 
         const outcomes = await Promise.allSettled([
             createDeliveryOffer({ orderId, riderId: eligibleRider.userId }),
@@ -288,7 +288,7 @@ describe("createDeliveryOffer Integration", () => {
         });
 
         const assignedOrderId = await createOrder(
-            OrderStatus.PREPARING,
+            OrderStatus.READY_FOR_PICKUP,
             secondRider.userId
         );
         await expect(
@@ -298,12 +298,21 @@ describe("createDeliveryOffer Integration", () => {
             code: DISPATCH_ERROR_CODES.ORDER_ALREADY_ASSIGNED
         });
 
-        const placedOrderId = await createOrder(OrderStatus.PLACED);
-        await expect(
-            createDeliveryOffer({ orderId: placedOrderId, riderId: eligibleRider.userId })
-        ).rejects.toMatchObject({
-            statusCode: 409,
-            code: DISPATCH_ERROR_CODES.ORDER_NOT_ELIGIBLE_FOR_DISPATCH
-        });
+        for (const status of [
+            OrderStatus.PLACED,
+            OrderStatus.CONFIRMED,
+            OrderStatus.PREPARING
+        ]) {
+            const nonDispatchableOrderId = await createOrder(status);
+            await expect(
+                createDeliveryOffer({
+                    orderId: nonDispatchableOrderId,
+                    riderId: eligibleRider.userId
+                })
+            ).rejects.toMatchObject({
+                statusCode: 409,
+                code: DISPATCH_ERROR_CODES.ORDER_NOT_ELIGIBLE_FOR_DISPATCH
+            });
+        }
     });
 });
