@@ -177,6 +177,15 @@ describe("Order Lifecycle, State Machine, Audit History & Stock Restoration", ()
             });
         }
         if (createdRestaurantIds.length > 0) {
+            const orders = await prisma.order.findMany({
+                where: { restaurantId: { in: createdRestaurantIds } },
+                select: { id: true }
+            });
+            if (orders.length > 0) {
+                await prisma.outboxEvent.deleteMany({
+                    where: { aggregateId: { in: orders.map((o) => o.id) } }
+                });
+            }
             await prisma.order.deleteMany({
                 where: { restaurantId: { in: createdRestaurantIds } }
             });
