@@ -8,6 +8,7 @@ import {
 const mockDispatchOrder = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockExpireDeliveryOffer = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockEnqueueDispatchOrder = jest.fn<(...args: unknown[]) => Promise<void>>();
+const mockGetJobs = jest.fn<(...args: unknown[]) => Promise<Array<{ data?: { orderId?: string } }>>>();
 const mockEnqueueOfferExpiry = jest.fn<(...args: unknown[]) => Promise<void>>();
 const mockQueryRaw = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockOutboxUpdate = jest.fn<(...args: unknown[]) => Promise<unknown>>();
@@ -32,6 +33,7 @@ jest.unstable_mockModule("../../src/modules/dispatch/queues/dispatch.queue.js", 
         );
     },
     enqueueDispatchOrder: mockEnqueueDispatchOrder,
+    getDispatchQueue: () => ({ getJobs: mockGetJobs }),
     closeDispatchQueue: jest.fn()
 }));
 
@@ -93,7 +95,7 @@ describe("dispatch workers (unit)", () => {
             expect(mockEnqueueDispatchOrder).toHaveBeenCalledWith("order-1", {
                 attempt: 2,
                 delayMs: DISPATCH_RETRY_CONFIG.NO_RIDER_INITIAL_DELAY_MS,
-                jobId: "dispatch-order-1-retry-2"
+                jobId: expect.stringMatching(/^dispatch-order-1-retry-2-\d+$/)
             });
 
             jest.clearAllMocks();
@@ -107,7 +109,7 @@ describe("dispatch workers (unit)", () => {
             expect(mockEnqueueDispatchOrder).toHaveBeenCalledWith("order-1", {
                 attempt: 6,
                 delayMs: DISPATCH_RETRY_CONFIG.NO_RIDER_MAX_DELAY_MS,
-                jobId: "dispatch-order-1-retry-6"
+                jobId: expect.stringMatching(/^dispatch-order-1-retry-6-\d+$/)
             });
         });
 
@@ -247,9 +249,13 @@ describe("dispatch workers (unit)", () => {
 
             mockOrderFindMany.mockResolvedValue([
                 { id: "order-stuck" },
-                { id: "order-has-outbox" }
+                { id: "order-has-outbox" },
+                { id: "order-has-delayed-job" }
             ]);
             mockOutboxFindMany.mockResolvedValue([{ aggregateId: "order-has-outbox" }]);
+            mockGetJobs.mockResolvedValue([
+                { data: { orderId: "order-has-delayed-job" } }
+            ]);
             mockEnqueueDispatchOrder.mockResolvedValue(undefined);
 
             const stats = await runReconciliationSweep(now);

@@ -10,7 +10,10 @@ import {
     DISPATCH_RETRY_CONFIG
 } from "../dispatch.constants.js";
 import { expireDeliveryOffer } from "../delivery-offer.service.js";
-import { enqueueDispatchOrder } from "../queues/dispatch.queue.js";
+import {
+    enqueueDispatchOrder,
+    getDispatchQueue
+} from "../queues/dispatch.queue.js";
 
 const RECONCILE_BATCH_SIZE = 100;
 
@@ -78,12 +81,25 @@ export async function runReconciliationSweep(now: Date = new Date()): Promise<{
         });
         const hasPendingOutbox = new Set(pendingEvents.map((e) => e.aggregateId));
 
+        // Avoid resetting backoff when a dispatch job is already queued/delayed in BullMQ.
+        const queuedJobs = await getDispatchQueue().getJobs([
+            "waiting",
+            "delayed",
+            "active",
+            "prioritized"
+        ]);
+        const hasQueuedDispatchJob = new Set(
+            queuedJobs
+                .map((job) => job?.data?.orderId)
+                .filter((id): id is string => typeof id === "string")
+        );
+
         const timeBucket = Math.floor(
             now.getTime() / DISPATCH_RETRY_CONFIG.RECONCILE_INTERVAL_MS
         );
 
         for (const order of stuckOrders) {
-            if (hasPendingOutbox.has(order.id)) {
+            if (hasPendingOutbox.has(order.id) || hasQueuedDispatchJob.has(order.id)) {
                 continue;
             }
             await enqueueDispatchOrder(order.id, {

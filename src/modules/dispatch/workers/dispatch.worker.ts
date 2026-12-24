@@ -34,7 +34,8 @@ export async function handleDispatchJob(data: DispatchOrderJobData): Promise<voi
     await enqueueDispatchOrder(data.orderId, {
         attempt: nextAttempt,
         delayMs,
-        jobId: `dispatch-${data.orderId}-retry-${nextAttempt}`
+        // Include timestamp so retries never collide with retained completed jobs in BullMQ.
+        jobId: `dispatch-${data.orderId}-retry-${nextAttempt}-${Date.now()}`
     });
 
     logger.info(

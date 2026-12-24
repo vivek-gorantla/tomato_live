@@ -5,11 +5,13 @@ import {
     createRiderProfile,
     getRiderCapacity,
     recordRiderHeartbeat,
-    updateRiderAvailability
+    updateRiderAvailability,
+    updateRiderLocation
 } from "./rider.service.js";
 import type {
     ChangeRiderStatusInput,
-    CreateRiderProfileInput
+    CreateRiderProfileInput,
+    UpdateRiderLocationInput
 } from "./rider.types.js";
 
 export async function createRiderProfileHandler(req: Request, res: Response): Promise<void> {
@@ -84,5 +86,24 @@ export async function getRiderCapacityHandler(
         success: true,
         message: "Rider capacity retrieved successfully",
         data: result
+    });
+}
+
+export async function updateRiderLocationHandler(
+    req: Request,
+    res: Response
+): Promise<void> {
+    if (!req.user) {
+        throw new AppError(401, "Authentication required", AUTH_ERROR_CODES.UNAUTHENTICATED);
+    }
+
+    const data = await updateRiderLocation(
+        { id: req.user.id, role: req.user.role },
+        req.body as UpdateRiderLocationInput
+    );
+
+    res.status(200).json({
+        success: true,
+        data
     });
 }

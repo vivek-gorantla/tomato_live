@@ -5,13 +5,15 @@ import { authorize } from "../../middleware/authorize.js";
 import { validateBody } from "../../shared/utils/validate.js";
 import {
     createRiderProfileSchema,
+    updateRiderLocationSchema,
     updateRiderStatusSchema
 } from "./rider.schema.js";
 import {
     createRiderProfileHandler,
     getRiderCapacityHandler,
     recordRiderHeartbeatHandler,
-    updateRiderAvailabilityHandler
+    updateRiderAvailabilityHandler,
+    updateRiderLocationHandler
 } from "./rider.controller.js";
 
 export const riderRoutes = Router();
@@ -44,4 +46,12 @@ riderRoutes.get(
     authenticate,
     authorize(Role.RIDER),
     getRiderCapacityHandler
+);
+
+riderRoutes.patch(
+    "/location",
+    authenticate,
+    authorize(Role.RIDER),
+    validateBody(updateRiderLocationSchema),
+    updateRiderLocationHandler
 );
