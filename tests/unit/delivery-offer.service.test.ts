@@ -59,6 +59,14 @@ jest.unstable_mockModule("../../src/config/database.js", () => ({
     }
 }));
 
+const mockEnsureDeliveryAssignedInTx = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+const mockPublishDeliveryLifecycleUpdateSafely = jest.fn<(...args: unknown[]) => Promise<void>>();
+
+jest.unstable_mockModule("../../src/modules/tracking/delivery.service.js", () => ({
+    ensureDeliveryAssignedInTx: mockEnsureDeliveryAssignedInTx,
+    publishDeliveryLifecycleUpdateSafely: mockPublishDeliveryLifecycleUpdateSafely
+}));
+
 jest.unstable_mockModule("../../src/modules/riders/rider.service.js", () => ({
     isRiderEligibleForDelivery: mockIsRiderEligibleForDelivery
 }));
@@ -87,6 +95,11 @@ describe("delivery-offer service (unit)", () => {
     beforeEach(() => {
         jest.clearAllMocks();
         mockQueryRaw.mockResolvedValue([{ id: "locked" }]);
+        mockEnsureDeliveryAssignedInTx.mockResolvedValue({
+            delivery: { id: "del-1", status: "ASSIGNED" },
+            previousRiderProfileId: null
+        });
+        mockPublishDeliveryLifecycleUpdateSafely.mockResolvedValue(undefined);
     });
 
     it("createDeliveryOffer writes OFFER_CREATED outbox event in same transaction", async () => {

@@ -12,6 +12,9 @@ const mockRedisSet = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockRedisDel = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockRedisExists = jest.fn<(...args: unknown[]) => Promise<number>>();
 const mockRedisGeoadd = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+const mockRedisEval = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+const mockRedisSmembers = jest.fn<(...args: unknown[]) => Promise<string[]>>();
+const mockDeliveryFindMany = jest.fn<(...args: unknown[]) => Promise<unknown[]>>();
 const mockLoggerWarn = jest.fn();
 const mockLoggerInfo = jest.fn();
 const mockLoggerDebug = jest.fn();
@@ -21,6 +24,9 @@ jest.unstable_mockModule("../../src/config/database.js", () => ({
         riderProfile: {
             findUnique: mockFindUnique,
             updateMany: mockUpdateMany
+        },
+        delivery: {
+            findMany: mockDeliveryFindMany
         }
     }
 }));
@@ -30,7 +36,9 @@ jest.unstable_mockModule("../../src/config/redis.js", () => ({
         set: mockRedisSet,
         del: mockRedisDel,
         exists: mockRedisExists,
-        geoadd: mockRedisGeoadd
+        geoadd: mockRedisGeoadd,
+        eval: mockRedisEval,
+        smembers: mockRedisSmembers
     }
 }));
 
@@ -174,25 +182,31 @@ describe("rider heartbeat service (unit)", () => {
             id: riderProfileId,
             status: RiderStatus.ON_DELIVERY
         });
-        mockRedisGeoadd.mockResolvedValue(1);
-        mockRedisSet.mockResolvedValue("OK");
+        mockRedisEval.mockResolvedValue(1);
+        mockRedisSmembers.mockResolvedValue([]);
+        mockDeliveryFindMany.mockResolvedValue([]);
 
         await updateRiderLocation(riderActor, {
             latitude: 12.9716,
             longitude: 77.5946
         });
 
-        expect(mockRedisGeoadd).toHaveBeenCalledWith(
+        expect(mockRedisEval).toHaveBeenCalledWith(
+            expect.stringContaining("GEOADD"),
+            3,
+            expect.stringContaining(riderProfileId),
             RIDER_REDIS_KEYS.LOCATIONS,
-            77.5946,
-            12.9716,
-            riderProfileId
-        );
-        expect(mockRedisSet).toHaveBeenCalledWith(
             heartbeatKey,
             expect.stringMatching(/^\d+$/),
-            "EX",
-            RIDER_HEARTBEAT_TTL_SECONDS
+            riderProfileId,
+            "12.9716",
+            "77.5946",
+            "",
+            "",
+            "",
+            expect.any(String),
+            String(RIDER_HEARTBEAT_TTL_SECONDS),
+            expect.stringMatching(/^\d+$/)
         );
     });
 });
