@@ -1,6 +1,9 @@
+import request from "supertest";
 import { randomUUID } from "node:crypto";
+import app from "../src/app.js";
 import { prisma } from "../src/config/database.js";
 import { redis } from "../src/config/redis.js";
+import { signAccessToken } from "../src/lib/jwt.js";
 import {
     DeliveryOfferStatus,
     OrderStatus,
@@ -16,9 +19,15 @@ import {
 } from "../src/modules/riders/rider.constants.js";
 import {
     DISPATCH_CONFIG,
-    DISPATCH_ERROR_CODES
+    DISPATCH_ERROR_CODES,
+    DISPATCH_EVENTS
 } from "../src/modules/dispatch/dispatch.constants.js";
-import { createDeliveryOffer } from "../src/modules/dispatch/delivery-offer.service.js";
+import {
+    acceptDeliveryOffer,
+    createDeliveryOffer,
+    expireDeliveryOffer,
+    rejectDeliveryOffer
+} from "../src/modules/dispatch/delivery-offer.service.js";
 
 describe("createDeliveryOffer Integration", () => {
     const runId = randomUUID().slice(0, 8);
@@ -142,6 +151,17 @@ describe("createDeliveryOffer Integration", () => {
 
     afterAll(async () => {
         if (createdOrderIds.length > 0) {
+            const offerRows = await prisma.deliveryOffer.findMany({
+                where: { orderId: { in: createdOrderIds } },
+                select: { id: true }
+            });
+            const aggregateIds = [...createdOrderIds, ...offerRows.map((o) => o.id)];
+            await prisma.outboxEvent.deleteMany({
+                where: { aggregateId: { in: aggregateIds } }
+            });
+            await prisma.orderStatusHistory.deleteMany({
+                where: { orderId: { in: createdOrderIds } }
+            });
             await prisma.deliveryOffer.deleteMany({
                 where: { orderId: { in: createdOrderIds } }
             });
@@ -297,6 +317,10 @@ describe("createDeliveryOffer Integration", () => {
             statusCode: 409,
             code: DISPATCH_ERROR_CODES.ORDER_ALREADY_ASSIGNED
         });
+        await prisma.order.update({
+            where: { id: assignedOrderId },
+            data: { status: OrderStatus.DELIVERED }
+        });
 
         for (const status of [
             OrderStatus.PLACED,
@@ -314,5 +338,355 @@ describe("createDeliveryOffer Integration", () => {
                 code: DISPATCH_ERROR_CODES.ORDER_NOT_ELIGIBLE_FOR_DISPATCH
             });
         }
+    });
+
+    describe("acceptDeliveryOffer", () => {
+        it("accepts a PENDING offer, assigns rider, keeps READY_FOR_PICKUP, and logs history", async () => {
+            const orderId = await createOrder(OrderStatus.READY_FOR_PICKUP);
+            const created = await createDeliveryOffer({
+                orderId,
+                riderId: eligibleRider.userId
+            });
+
+            const accepted = await acceptDeliveryOffer({
+                offerId: created.id,
+                actor: { id: eligibleRider.userId, role: Role.RIDER }
+            });
+
+            expect(accepted.offer.status).toBe(DeliveryOfferStatus.ACCEPTED);
+            expect(accepted.offer.respondedAt).toBeInstanceOf(Date);
+            expect(accepted.order).toEqual({
+                id: orderId,
+                status: OrderStatus.READY_FOR_PICKUP,
+                riderId: eligibleRider.userId
+            });
+
+            const [dbOrder, dbOffer, history] = await Promise.all([
+                prisma.order.findUnique({
+                    where: { id: orderId },
+                    select: { riderId: true, status: true }
+                }),
+                prisma.deliveryOffer.findUnique({
+                    where: { id: created.id },
+                    select: { status: true, respondedAt: true }
+                }),
+                prisma.orderStatusHistory.findMany({
+                    where: { orderId },
+                    select: { previousStatus: true, newStatus: true, changedBy: true }
+                })
+            ]);
+
+            expect(dbOrder).toEqual({
+                riderId: eligibleRider.userId,
+                status: OrderStatus.READY_FOR_PICKUP
+            });
+            expect(dbOffer?.status).toBe(DeliveryOfferStatus.ACCEPTED);
+            expect(dbOffer?.respondedAt).not.toBeNull();
+            expect(history).toEqual([
+                {
+                    previousStatus: OrderStatus.READY_FOR_PICKUP,
+                    newStatus: OrderStatus.READY_FOR_PICKUP,
+                    changedBy: eligibleRider.userId
+                }
+            ]);
+
+            // Cleanup so eligibleRider keeps full capacity for subsequent tests.
+            await prisma.order.update({
+                where: { id: orderId },
+                data: { status: OrderStatus.DELIVERED }
+            });
+        });
+
+        it("rejects non-RIDER actors, missing offers, and offers belonging to another rider", async () => {
+            const orderId = await createOrder(OrderStatus.READY_FOR_PICKUP);
+            const created = await createDeliveryOffer({
+                orderId,
+                riderId: eligibleRider.userId
+            });
+
+            await expect(
+                acceptDeliveryOffer({
+                    offerId: created.id,
+                    actor: { id: customerId, role: Role.CUSTOMER }
+                })
+            ).rejects.toMatchObject({
+                statusCode: 403,
+                code: RIDER_ERROR_CODES.UNAUTHORIZED_RIDER
+            });
+
+            await expect(
+                acceptDeliveryOffer({
+                    offerId: randomUUID(),
+                    actor: { id: eligibleRider.userId, role: Role.RIDER }
+                })
+            ).rejects.toMatchObject({
+                statusCode: 404,
+                code: DISPATCH_ERROR_CODES.OFFER_NOT_FOUND
+            });
+
+            await expect(
+                acceptDeliveryOffer({
+                    offerId: created.id,
+                    actor: { id: secondRider.userId, role: Role.RIDER }
+                })
+            ).rejects.toMatchObject({
+                statusCode: 403,
+                code: RIDER_ERROR_CODES.UNAUTHORIZED_RIDER
+            });
+        });
+
+        it("persists EXPIRED status when accepting an overdue offer", async () => {
+            const orderId = await createOrder(OrderStatus.READY_FOR_PICKUP);
+            const expired = await prisma.deliveryOffer.create({
+                data: {
+                    orderId,
+                    riderId: eligibleRider.userId,
+                    status: DeliveryOfferStatus.PENDING,
+                    expiresAt: new Date(Date.now() - 5_000)
+                }
+            });
+
+            await expect(
+                acceptDeliveryOffer({
+                    offerId: expired.id,
+                    actor: { id: eligibleRider.userId, role: Role.RIDER }
+                })
+            ).rejects.toMatchObject({
+                statusCode: 409,
+                code: DISPATCH_ERROR_CODES.OFFER_EXPIRED
+            });
+
+            const dbOffer = await prisma.deliveryOffer.findUnique({
+                where: { id: expired.id },
+                select: { status: true }
+            });
+            expect(dbOffer?.status).toBe(DeliveryOfferStatus.EXPIRED);
+        });
+
+        it("allows only one winner under concurrent acceptDeliveryOffer calls", async () => {
+            const orderId = await createOrder(OrderStatus.READY_FOR_PICKUP);
+            const created = await createDeliveryOffer({
+                orderId,
+                riderId: eligibleRider.userId
+            });
+
+            const outcomes = await Promise.allSettled([
+                acceptDeliveryOffer({
+                    offerId: created.id,
+                    actor: { id: eligibleRider.userId, role: Role.RIDER }
+                }),
+                acceptDeliveryOffer({
+                    offerId: created.id,
+                    actor: { id: eligibleRider.userId, role: Role.RIDER }
+                })
+            ]);
+
+            const fulfilled = outcomes.filter((o) => o.status === "fulfilled");
+            const rejected = outcomes.filter(
+                (o): o is PromiseRejectedResult => o.status === "rejected"
+            );
+
+            expect(fulfilled).toHaveLength(1);
+            expect(rejected).toHaveLength(1);
+            expect(rejected[0].reason).toMatchObject({
+                statusCode: 409,
+                code: DISPATCH_ERROR_CODES.OFFER_ALREADY_RESPONDED
+            });
+
+            await prisma.order.update({
+                where: { id: orderId },
+                data: { status: OrderStatus.DELIVERED }
+            });
+        });
+
+        it("enforces rider capacity under concurrent acceptances of two offers", async () => {
+            // Pre-assign 1 active order to secondRider so only 1 capacity slot remains.
+            const existingOrderId = await createOrder(
+                OrderStatus.PREPARING,
+                secondRider.userId
+            );
+            const orderAId = await createOrder(OrderStatus.READY_FOR_PICKUP);
+            const orderBId = await createOrder(OrderStatus.READY_FOR_PICKUP);
+
+            const [offerA, offerB] = await Promise.all([
+                createDeliveryOffer({ orderId: orderAId, riderId: secondRider.userId }),
+                createDeliveryOffer({ orderId: orderBId, riderId: secondRider.userId })
+            ]);
+
+            const outcomes = await Promise.allSettled([
+                acceptDeliveryOffer({
+                    offerId: offerA.id,
+                    actor: { id: secondRider.userId, role: Role.RIDER }
+                }),
+                acceptDeliveryOffer({
+                    offerId: offerB.id,
+                    actor: { id: secondRider.userId, role: Role.RIDER }
+                })
+            ]);
+
+            const fulfilled = outcomes.filter((o) => o.status === "fulfilled");
+            const rejected = outcomes.filter(
+                (o): o is PromiseRejectedResult => o.status === "rejected"
+            );
+
+            expect(fulfilled).toHaveLength(1);
+            expect(rejected).toHaveLength(1);
+            expect(rejected[0].reason).toMatchObject({
+                statusCode: 409,
+                code: DISPATCH_ERROR_CODES.RIDER_CAPACITY_EXCEEDED
+            });
+
+            const activeCount = await prisma.order.count({
+                where: {
+                    riderId: secondRider.userId,
+                    id: { in: [existingOrderId, orderAId, orderBId] },
+                    status: { notIn: [OrderStatus.DELIVERED, OrderStatus.CANCELLED, OrderStatus.REJECTED] }
+                }
+            });
+            expect(activeCount).toBe(DISPATCH_CONFIG.RIDER_MAX_ACTIVE_ORDERS);
+        });
+    });
+
+    describe("rejectDeliveryOffer, expireDeliveryOffer & HTTP routes", () => {
+        it("rejects a PENDING offer via HTTP, leaves order unassigned, and creates REDISPATCH_ORDER outbox event", async () => {
+            const orderId = await createOrder(OrderStatus.READY_FOR_PICKUP);
+            const created = await createDeliveryOffer({
+                orderId,
+                riderId: eligibleRider.userId
+            });
+
+            const riderToken = signAccessToken({
+                sub: eligibleRider.userId,
+                role: Role.RIDER,
+                sid: randomUUID()
+            }).token;
+
+            const res = await request(app)
+                .post(`/api/v1/dispatch/offers/${created.id}/reject`)
+                .set("Authorization", `Bearer ${riderToken}`);
+
+            expect(res.status).toBe(200);
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.offer.status).toBe(DeliveryOfferStatus.REJECTED);
+
+            const [order, outbox] = await Promise.all([
+                prisma.order.findUnique({
+                    where: { id: orderId },
+                    select: { status: true, riderId: true }
+                }),
+                prisma.outboxEvent.findFirst({
+                    where: {
+                        aggregateId: orderId,
+                        eventType: DISPATCH_EVENTS.REDISPATCH_ORDER
+                    }
+                })
+            ]);
+
+            expect(order).toEqual({
+                status: OrderStatus.READY_FOR_PICKUP,
+                riderId: null
+            });
+            expect(outbox).not.toBeNull();
+        });
+
+        it("accepts a PENDING offer via HTTP and rejects non-RIDER / invalid UUID", async () => {
+            const customerToken = signAccessToken({
+                sub: customerId,
+                role: Role.CUSTOMER,
+                sid: randomUUID()
+            }).token;
+            const riderToken = signAccessToken({
+                sub: eligibleRider.userId,
+                role: Role.RIDER,
+                sid: randomUUID()
+            }).token;
+
+            const unauthRes = await request(app).post(
+                `/api/v1/dispatch/offers/${randomUUID()}/accept`
+            );
+            expect(unauthRes.status).toBe(401);
+
+            const forbiddenRes = await request(app)
+                .post(`/api/v1/dispatch/offers/${randomUUID()}/accept`)
+                .set("Authorization", `Bearer ${customerToken}`);
+            expect(forbiddenRes.status).toBe(403);
+
+            const invalidIdRes = await request(app)
+                .post("/api/v1/dispatch/offers/not-a-uuid/accept")
+                .set("Authorization", `Bearer ${riderToken}`);
+            expect(invalidIdRes.status).toBe(400);
+
+            const orderId = await createOrder(OrderStatus.READY_FOR_PICKUP);
+            const created = await createDeliveryOffer({
+                orderId,
+                riderId: eligibleRider.userId
+            });
+
+            const acceptRes = await request(app)
+                .post(`/api/v1/dispatch/offers/${created.id}/accept`)
+                .set("Authorization", `Bearer ${riderToken}`);
+
+            expect(acceptRes.status).toBe(200);
+            expect(acceptRes.body.data.offer.status).toBe(DeliveryOfferStatus.ACCEPTED);
+            expect(acceptRes.body.data.order.status).toBe(OrderStatus.READY_FOR_PICKUP);
+
+            await prisma.order.update({
+                where: { id: orderId },
+                data: { status: OrderStatus.DELIVERED }
+            });
+        });
+
+        it("resolves concurrent accept vs reject with exactly one winner", async () => {
+            const orderId = await createOrder(OrderStatus.READY_FOR_PICKUP);
+            const created = await createDeliveryOffer({
+                orderId,
+                riderId: eligibleRider.userId
+            });
+
+            const outcomes = await Promise.allSettled([
+                acceptDeliveryOffer({
+                    offerId: created.id,
+                    actor: { id: eligibleRider.userId, role: Role.RIDER }
+                }),
+                rejectDeliveryOffer({
+                    offerId: created.id,
+                    actor: { id: eligibleRider.userId, role: Role.RIDER }
+                })
+            ]);
+
+            expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1);
+            expect(outcomes.filter((o) => o.status === "rejected")).toHaveLength(1);
+
+            await prisma.order.update({
+                where: { id: orderId },
+                data: { status: OrderStatus.DELIVERED }
+            });
+        });
+
+        it("expires overdue PENDING offer via expireDeliveryOffer and queues redispatch", async () => {
+            const orderId = await createOrder(OrderStatus.READY_FOR_PICKUP);
+            const expired = await prisma.deliveryOffer.create({
+                data: {
+                    orderId,
+                    riderId: eligibleRider.userId,
+                    status: DeliveryOfferStatus.PENDING,
+                    expiresAt: new Date(Date.now() - 5_000)
+                }
+            });
+
+            const first = await expireDeliveryOffer(expired.id);
+            const second = await expireDeliveryOffer(expired.id);
+
+            expect(first).toEqual({ expired: true, orderId });
+            expect(second).toEqual({ expired: false });
+
+            const outboxEvents = await prisma.outboxEvent.findMany({
+                where: {
+                    aggregateId: orderId,
+                    eventType: DISPATCH_EVENTS.REDISPATCH_ORDER
+                }
+            });
+            expect(outboxEvents).toHaveLength(1);
+        });
     });
 });

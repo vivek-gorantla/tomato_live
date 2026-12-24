@@ -9,6 +9,7 @@ import { authRoutes } from "./modules/auth/auth.routes.js";
 import { restaurantRoutes } from "./modules/restaurants/restaurant.routes.js";
 import { orderRoutes } from "./modules/orders/order.routes.js";
 import { riderRoutes } from "./modules/riders/rider.routes.js";
+import { dispatchRoutes } from "./modules/dispatch/dispatch.routes.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFound } from "./middleware/not-found.js";
 import { requestLogger } from "./middleware/request-logger.js";
@@ -51,6 +52,7 @@ app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/restaurants", restaurantRoutes);
 app.use("/api/v1/orders", orderRoutes);
 app.use("/api/v1/riders", riderRoutes);
+app.use("/api/v1/dispatch", dispatchRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

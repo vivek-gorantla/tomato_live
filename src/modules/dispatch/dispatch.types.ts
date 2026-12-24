@@ -1,3 +1,5 @@
+import type { RiderActor } from "../riders/rider.types.js";
+
 export interface Coordinates {
     latitude: number;
     longitude: number;
@@ -26,3 +28,42 @@ export interface DeliveryOfferResult {
     status: "PENDING";
     expiresAt: Date;
 }
+
+export interface AcceptDeliveryOfferInput {
+    offerId: string;
+    actor: RiderActor;
+}
+
+export interface AcceptDeliveryOfferResult {
+    offer: {
+        id: string;
+        orderId: string;
+        riderId: string;
+        status: "ACCEPTED";
+        respondedAt: Date;
+    };
+    order: {
+        id: string;
+        status: "READY_FOR_PICKUP";
+        riderId: string;
+    };
+}
+
+export interface RejectDeliveryOfferInput {
+    offerId: string;
+    actor: RiderActor;
+}
+
+export interface RejectDeliveryOfferResult {
+    offer: {
+        id: string;
+        orderId: string;
+        riderId: string;
+        status: "REJECTED";
+        respondedAt: Date;
+    };
+}
+
+export type ExpireDeliveryOfferResult =
+    | { expired: false }
+    | { expired: true; orderId: string };
