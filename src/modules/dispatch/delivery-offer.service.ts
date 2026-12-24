@@ -16,6 +16,10 @@ import {
 } from "../riders/rider.constants.js";
 import { isRiderEligibleForDelivery } from "../riders/rider.service.js";
 import {
+    notifyOfferCreatedSafely,
+    notifyOfferExpiredSafely
+} from "./notifications/rider-notification.service.js";
+import {
     DISPATCH_CONFIG,
     DISPATCH_ERROR_CODES,
     DISPATCH_EVENTS
@@ -270,10 +274,14 @@ export async function createDeliveryOffer(
             "Delivery offer created"
         );
 
-        return {
+        const result: DeliveryOfferResult = {
             ...offer,
             status: DeliveryOfferStatus.PENDING
         };
+
+        await notifyOfferCreatedSafely(offer.riderId, result);
+
+        return result;
     } catch (error) {
         if (isUniqueConstraintError(error)) {
             logger.warn(
@@ -534,6 +542,7 @@ export async function acceptDeliveryOffer(
                 { offerId, orderId: offerMeta.orderId, riderId: actor.id },
                 "Delivery offer expired before acceptance; redispatch queued"
             );
+            await notifyOfferExpiredSafely(actor.id, offerId, offerMeta.orderId);
             throw new AppError(
                 409,
                 "Delivery offer has expired",
@@ -701,6 +710,7 @@ export async function rejectDeliveryOffer(
             { offerId, orderId: offerMeta.orderId, riderId: actor.id },
             "Delivery offer expired before rejection; redispatch queued"
         );
+        await notifyOfferExpiredSafely(actor.id, offerId, offerMeta.orderId);
         throw new AppError(
             409,
             "Delivery offer has expired",
@@ -780,6 +790,7 @@ export async function expireDeliveryOffer(
             { offerId, orderId: result.orderId, riderId: offerMeta.riderId },
             "Delivery offer expired; redispatch queued"
         );
+        await notifyOfferExpiredSafely(offerMeta.riderId, offerId, result.orderId);
     }
 
     return result;
