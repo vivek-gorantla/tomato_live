@@ -63,6 +63,12 @@ enum DeliveryOfferStatus {
   CANCELLED
 }
 
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
 model User {
   id                 String               @id @default(uuid()) @db.Uuid
   name               String
@@ -114,6 +120,8 @@ model Restaurant {
   name           String
   description    String?
   address        String
+  latitude       Float?
+  longitude      Float?
   phone          String?
   isActive       Boolean        @default(true)
   createdAt      DateTime       @default(now())
@@ -272,4 +280,22 @@ model DeliveryOffer {
   @@index([riderId, status, expiresAt])
   @@index([orderId, status])
   @@map("delivery_offers")
+}
+
+model OutboxEvent {
+  id          String       @id @default(uuid()) @db.Uuid
+  eventType   String
+  aggregateId String       @db.Uuid
+  payload     Json
+  status      OutboxStatus @default(PENDING)
+  attempts    Int          @default(0)
+  availableAt DateTime     @default(now())
+  publishedAt DateTime?
+  lastError   String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([status, availableAt, createdAt])
+  @@index([aggregateId])
+  @@map("outbox_events")
 }

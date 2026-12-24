@@ -148,6 +148,8 @@ export async function createRestaurant(
             name: input.name,
             description: input.description ?? null,
             address: input.address,
+            latitude: input.latitude ?? null,
+            longitude: input.longitude ?? null,
             phone: input.phone ?? null,
             isActive: input.isActive ?? true
         },
@@ -171,6 +173,8 @@ export async function updateRestaurant(
             ...(input.name !== undefined ? { name: input.name } : {}),
             ...(input.description !== undefined ? { description: input.description } : {}),
             ...(input.address !== undefined ? { address: input.address } : {}),
+            ...(input.latitude !== undefined ? { latitude: input.latitude } : {}),
+            ...(input.longitude !== undefined ? { longitude: input.longitude } : {}),
             ...(input.phone !== undefined ? { phone: input.phone } : {}),
             ...(input.isActive !== undefined ? { isActive: input.isActive } : {})
         },
