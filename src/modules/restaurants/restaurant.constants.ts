@@ -15,6 +15,8 @@ export const PUBLIC_RESTAURANT_SELECT = {
     name: true,
     description: true,
     address: true,
+    latitude: true,
+    longitude: true,
     phone: true,
     isActive: true,
     createdAt: true,

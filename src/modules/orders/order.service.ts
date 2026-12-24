@@ -1,7 +1,9 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import {
+    DeliveryOfferStatus,
     IdempotencyStatus,
     OrderStatus,
+    OutboxStatus,
     Role,
     UserStatus
 } from "../../generated/prisma/enums.js";
@@ -9,6 +11,7 @@ import { prisma } from "../../config/database.js";
 import { logger } from "../../config/logger.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { invalidateRestaurantMenuCache } from "../restaurants/restaurant.service.js";
+import { DISPATCH_EVENTS } from "../dispatch/dispatch.constants.js";
 import {
     IDEMPOTENCY_TTL_MS,
     MAX_ORDER_AMOUNT_PAISE,
@@ -409,6 +412,34 @@ export async function transitionOrderStatus(params: {
                 note: historyNote
             }
         });
+
+        // Emit ORDER_READY_FOR_PICKUP atomically so the outbox worker dispatches reliably.
+        if (targetStatus === OrderStatus.READY_FOR_PICKUP) {
+            await tx.outboxEvent.create({
+                data: {
+                    eventType: DISPATCH_EVENTS.ORDER_READY_FOR_PICKUP,
+                    aggregateId: orderId,
+                    payload: { orderId },
+                    status: OutboxStatus.PENDING
+                }
+            });
+        }
+
+        // Cancel any lingering PENDING delivery offers when an order is cancelled or rejected.
+        if (
+            targetStatus === OrderStatus.CANCELLED ||
+            targetStatus === OrderStatus.REJECTED
+        ) {
+            await tx.deliveryOffer.updateMany({
+                where: {
+                    orderId,
+                    status: DeliveryOfferStatus.PENDING
+                },
+                data: {
+                    status: DeliveryOfferStatus.CANCELLED
+                }
+            });
+        }
 
         // Restore finite stock quantities atomically when rejecting or cancelling.
         // Items are already sorted by menuItemId for consistent lock ordering.
