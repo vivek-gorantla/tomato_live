@@ -4,6 +4,7 @@ import { prisma } from "../../config/database.js";
 import { logger } from "../../config/logger.js";
 import { redis } from "../../config/redis.js";
 import { AppError } from "../../shared/errors/app-error.js";
+import { ingestRiderLocation } from "../tracking/location-ingestion.service.js";
 import {
     RIDER_ACTIVE_ORDER_STATUSES,
     RIDER_CAPACITY_CONFIG,
@@ -286,32 +287,20 @@ export async function updateRiderLocation(
         );
     }
 
-    const updatedAt = new Date();
-
-    await redis.geoadd(
-        RIDER_REDIS_KEYS.LOCATIONS,
-        input.longitude,
-        input.latitude,
-        rider.id
-    );
-
-    await refreshRiderHeartbeatKey(rider.id);
+    const result = await ingestRiderLocation(rider.id, input);
 
     logger.debug(
         {
             riderProfileId: rider.id,
             userId: actor.id,
-            status: rider.status
+            status: rider.status,
+            ignored: result.ignored,
+            activeOrderCount: result.activeOrderCount
         },
         "Rider location updated"
     );
 
-    return {
-        riderId: rider.id,
-        latitude: input.latitude,
-        longitude: input.longitude,
-        updatedAt: updatedAt.toISOString()
-    };
+    return result;
 }
 
 async function countActiveDeliveries(riderUserId: string): Promise<number> {

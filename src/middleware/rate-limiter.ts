@@ -1,4 +1,4 @@
-import { rateLimit } from "express-rate-limit";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 
 export const globalLimiter = rateLimit({
     // 300 requests per 15 minutes per client IP by default.
@@ -6,9 +6,39 @@ export const globalLimiter = rateLimit({
     limit: 300,
     standardHeaders: "draft-8",
     legacyHeaders: false,
+    // Rider GPS ingestion runs every 3-5s and uses its own per-rider limiter.
+    skip: (req) => req.method === "PATCH" && req.path === "/v1/riders/location",
     message: {
         success: false,
         message: "Too many requests. Please try again later.",
+        code: "RATE_LIMIT_EXCEEDED"
+    }
+});
+
+export const riderLocationLimiter = rateLimit({
+    // 60 location updates per minute per authenticated rider.
+    windowMs: 60 * 1000,
+    limit: 60,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    keyGenerator: (req) => req.user?.id ?? ipKeyGenerator(req.ip ?? "127.0.0.1"),
+    message: {
+        success: false,
+        message: "Too many location updates. Please try again shortly.",
+        code: "RATE_LIMIT_EXCEEDED"
+    }
+});
+
+export const sseTicketLimiter = rateLimit({
+    // 30 stream ticket requests per minute per authenticated user.
+    windowMs: 60 * 1000,
+    limit: 30,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    keyGenerator: (req) => req.user?.id ?? ipKeyGenerator(req.ip ?? "127.0.0.1"),
+    message: {
+        success: false,
+        message: "Too many stream ticket requests. Please try again shortly.",
         code: "RATE_LIMIT_EXCEEDED"
     }
 });

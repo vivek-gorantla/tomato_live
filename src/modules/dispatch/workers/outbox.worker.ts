@@ -5,6 +5,7 @@ import {
     DISPATCH_EVENTS,
     DISPATCH_RETRY_CONFIG
 } from "../dispatch.constants.js";
+import { TRACKING_EVENTS } from "../../tracking/tracking.constants.js";
 import { enqueueDispatchOrder } from "../queues/dispatch.queue.js";
 import { enqueueOfferExpiry } from "../queues/expiry.queue.js";
 
@@ -44,6 +45,19 @@ export async function publishOutboxEvent(event: ClaimedOutboxEvent): Promise<voi
                 throw new Error(`OFFER_CREATED event ${event.id} has invalid expiresAt`);
             }
             await enqueueOfferExpiry(offerId, expiresAt);
+            return;
+        }
+        case TRACKING_EVENTS.DELIVERY_ASSIGNED:
+        case TRACKING_EVENTS.DELIVERY_ARRIVED_RESTAURANT:
+        case TRACKING_EVENTS.DELIVERY_PICKED_UP:
+        case TRACKING_EVENTS.DELIVERY_DELIVERED:
+        case TRACKING_EVENTS.DELIVERY_CANCELLED: {
+            // Real-time SSE publishing runs immediately post-commit; outbox keeps a durable
+            // audit trail for future downstream consumers (notifications, analytics).
+            logger.debug(
+                { outboxEventId: event.id, eventType: event.eventType, aggregateId: event.aggregateId },
+                "Acknowledged tracking outbox event"
+            );
             return;
         }
         default:

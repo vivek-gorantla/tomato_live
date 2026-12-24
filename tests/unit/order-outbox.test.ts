@@ -43,6 +43,16 @@ jest.unstable_mockModule("../../src/modules/restaurants/restaurant.service.js", 
     invalidateRestaurantMenuCache: jest.fn()
 }));
 
+jest.unstable_mockModule("../../src/modules/tracking/delivery.service.js", () => ({
+    ensureDeliveryAssignedInTx: jest.fn(),
+    publishDeliveryLifecycleUpdateSafely: jest.fn().mockResolvedValue(undefined),
+    syncDeliveryOnOrderStatusInTx: jest.fn().mockResolvedValue({
+        delivery: null,
+        riderProfileId: null,
+        isTerminal: false
+    })
+}));
+
 jest.unstable_mockModule("../../src/config/logger.js", () => ({
     logger: {
         info: jest.fn(),

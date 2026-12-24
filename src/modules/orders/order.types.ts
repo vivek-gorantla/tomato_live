@@ -9,6 +9,8 @@ export interface CreateOrderInput {
     restaurantId: string;
     items: OrderItemInput[];
     deliveryAddress: string;
+    deliveryLatitude?: number | null;
+    deliveryLongitude?: number | null;
     notes?: string | null;
 }
 
@@ -38,6 +40,8 @@ export interface OrderDetail {
     totalAmountPaise: number;
     status: OrderStatus;
     deliveryAddress: string;
+    deliveryLatitude: number | null;
+    deliveryLongitude: number | null;
     notes: string | null;
     rejectionReason: string | null;
     cancellationReason: string | null;

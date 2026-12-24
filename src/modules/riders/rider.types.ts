@@ -34,6 +34,10 @@ export interface RiderLocation {
 export interface UpdateRiderLocationInput {
     latitude: number;
     longitude: number;
+    heading?: number | null;
+    speedMps?: number | null;
+    accuracyM?: number | null;
+    recordedAt?: string;
 }
 
 export interface RiderLocationResponse {
@@ -41,6 +45,9 @@ export interface RiderLocationResponse {
     latitude: number;
     longitude: number;
     updatedAt: string;
+    ignored?: boolean;
+    reason?: "STALE_LOCATION";
+    activeOrderCount?: number;
 }
 
 export type RiderConnectivityStatus = "ACTIVE" | "STALE";
