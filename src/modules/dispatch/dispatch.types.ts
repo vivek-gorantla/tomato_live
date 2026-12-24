@@ -67,3 +67,15 @@ export interface RejectDeliveryOfferResult {
 export type ExpireDeliveryOfferResult =
     | { expired: false }
     | { expired: true; orderId: string };
+
+export type DispatchSkipReason =
+    | "ORDER_NOT_FOUND"
+    | "ORDER_NOT_READY"
+    | "ORDER_ALREADY_ASSIGNED"
+    | "MISSING_RESTAURANT_COORDINATES"
+    | "PENDING_OFFER_EXISTS"
+    | "NO_ELIGIBLE_RIDERS";
+
+export type DispatchOrderResult =
+    | { dispatched: true; offer: DeliveryOfferResult }
+    | { dispatched: false; reason: DispatchSkipReason };
