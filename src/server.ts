@@ -3,6 +3,7 @@ import app from "./app.js";
 import { env } from "./config/env.js";
 import { prisma } from "./config/database.js";
 import { redis } from "./config/redis.js";
+import { sseHub } from "./modules/tracking/sse/sse-hub.service.js";
 
 async function bootstrap() {
     try {
@@ -18,6 +19,8 @@ async function bootstrap() {
 
         const shutdown = async () => {
             console.log("Shutting down...");
+
+            await sseHub.shutdown().catch(() => {});
 
             server.close(async () => {
                 await Promise.allSettled([

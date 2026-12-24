@@ -10,6 +10,8 @@ import { restaurantRoutes } from "./modules/restaurants/restaurant.routes.js";
 import { orderRoutes } from "./modules/orders/order.routes.js";
 import { riderRoutes } from "./modules/riders/rider.routes.js";
 import { dispatchRoutes } from "./modules/dispatch/dispatch.routes.js";
+import { deliveryRoutes } from "./modules/tracking/delivery.routes.js";
+import { trackingRoutes } from "./modules/tracking/tracking.routes.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFound } from "./middleware/not-found.js";
 import { requestLogger } from "./middleware/request-logger.js";
@@ -38,7 +40,13 @@ app.use(
         },
         credentials: true,
         methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allowedHeaders: ["Content-Type", "Authorization", "X-Request-ID", "Idempotency-Key"]
+        allowedHeaders: [
+            "Content-Type",
+            "Authorization",
+            "X-Request-ID",
+            "Idempotency-Key",
+            "Last-Event-ID"
+        ]
     })
 );
 app.use(express.json({ limit: "1mb" }));
@@ -53,6 +61,8 @@ app.use("/api/v1/restaurants", restaurantRoutes);
 app.use("/api/v1/orders", orderRoutes);
 app.use("/api/v1/riders", riderRoutes);
 app.use("/api/v1/dispatch", dispatchRoutes);
+app.use("/api/v1/deliveries", deliveryRoutes);
+app.use("/api/v1/tracking", trackingRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
