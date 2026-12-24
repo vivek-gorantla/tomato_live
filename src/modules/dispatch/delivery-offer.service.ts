@@ -16,6 +16,10 @@ import {
 } from "../riders/rider.constants.js";
 import { isRiderEligibleForDelivery } from "../riders/rider.service.js";
 import {
+    ensureDeliveryAssignedInTx,
+    publishDeliveryLifecycleUpdateSafely
+} from "../tracking/delivery.service.js";
+import {
     notifyOfferCreatedSafely,
     notifyOfferExpiredSafely
 } from "./notifications/rider-notification.service.js";
@@ -508,6 +512,13 @@ export async function acceptDeliveryOffer(
                 );
             }
 
+            await ensureDeliveryAssignedInTx(tx, {
+                orderId: order.id,
+                riderUserId: actor.id,
+                riderProfileId: riderProfile.id,
+                now
+            });
+
             await tx.orderStatusHistory.create({
                 data: {
                     orderId: order.id,
@@ -520,6 +531,7 @@ export async function acceptDeliveryOffer(
 
             return {
                 kind: "accepted" as const,
+                riderProfileId: riderProfile.id,
                 result: {
                     offer: {
                         id: offer.id,
@@ -549,6 +561,15 @@ export async function acceptDeliveryOffer(
                 DISPATCH_ERROR_CODES.OFFER_EXPIRED
             );
         }
+
+        await publishDeliveryLifecycleUpdateSafely({
+            orderId: outcome.result.order.id,
+            orderStatus: OrderStatus.READY_FOR_PICKUP,
+            deliveryStatus: "ASSIGNED",
+            riderProfileId: outcome.riderProfileId,
+            isTerminal: false,
+            eventAt: outcome.result.offer.respondedAt
+        });
 
         logger.info(
             {

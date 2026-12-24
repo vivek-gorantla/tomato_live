@@ -39,12 +39,26 @@ export function mergeAndSortOrderItems(items: OrderItemInput[]): OrderItemInput[
 export function computeOrderRequestHash(payload: {
     restaurantId: string;
     deliveryAddress: string;
+    deliveryLatitude?: number | null;
+    deliveryLongitude?: number | null;
     notes: string | null;
     items: OrderItemInput[];
 }): string {
+    const hasCoords =
+        payload.deliveryLatitude !== undefined &&
+        payload.deliveryLatitude !== null &&
+        payload.deliveryLongitude !== undefined &&
+        payload.deliveryLongitude !== null;
+
     const canonical = JSON.stringify({
         restaurantId: payload.restaurantId,
         deliveryAddress: payload.deliveryAddress,
+        ...(hasCoords
+            ? {
+                  deliveryLatitude: payload.deliveryLatitude,
+                  deliveryLongitude: payload.deliveryLongitude
+              }
+            : {}),
         notes: payload.notes,
         items: payload.items.map((item) => ({
             menuItemId: item.menuItemId,

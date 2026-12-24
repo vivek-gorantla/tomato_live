@@ -21,8 +21,13 @@ export const updateRiderLocationSchema = z
     .object({
         latitude: z
             .number()
+            .finite()
             .min(-MAX_REDIS_GEO_LATITUDE)
             .max(MAX_REDIS_GEO_LATITUDE),
-        longitude: z.number().min(-180).max(180)
+        longitude: z.number().finite().min(-180).max(180),
+        heading: z.number().finite().min(0).lt(360).nullable().optional(),
+        speedMps: z.number().finite().min(0).max(50).nullable().optional(),
+        accuracyM: z.number().finite().min(0).max(5000).nullable().optional(),
+        recordedAt: z.string().datetime({ offset: true }).optional()
     })
     .strict();

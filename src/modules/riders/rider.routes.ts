@@ -2,6 +2,7 @@ import { Router } from "express";
 import { Role } from "../../generated/prisma/enums.js";
 import { authenticate } from "../../middleware/authenticate.js";
 import { authorize } from "../../middleware/authorize.js";
+import { riderLocationLimiter } from "../../middleware/rate-limiter.js";
 import { validateBody } from "../../shared/utils/validate.js";
 import {
     createRiderProfileSchema,
@@ -52,6 +53,7 @@ riderRoutes.patch(
     "/location",
     authenticate,
     authorize(Role.RIDER),
+    riderLocationLimiter,
     validateBody(updateRiderLocationSchema),
     updateRiderLocationHandler
 );

@@ -1,6 +1,7 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import {
     DeliveryOfferStatus,
+    DeliveryStatus,
     IdempotencyStatus,
     OrderStatus,
     OutboxStatus,
@@ -12,6 +13,11 @@ import { logger } from "../../config/logger.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { invalidateRestaurantMenuCache } from "../restaurants/restaurant.service.js";
 import { DISPATCH_EVENTS } from "../dispatch/dispatch.constants.js";
+import {
+    ensureDeliveryAssignedInTx,
+    publishDeliveryLifecycleUpdateSafely,
+    syncDeliveryOnOrderStatusInTx
+} from "../tracking/delivery.service.js";
 import {
     IDEMPOTENCY_TTL_MS,
     MAX_ORDER_AMOUNT_PAISE,
@@ -57,9 +63,20 @@ export async function createOrder(
 ): Promise<CreateOrderResult> {
     const normalizedNotes = input.notes ?? null;
     const sortedItems = mergeAndSortOrderItems(input.items);
+    const hasDeliveryCoords =
+        input.deliveryLatitude !== undefined &&
+        input.deliveryLatitude !== null &&
+        input.deliveryLongitude !== undefined &&
+        input.deliveryLongitude !== null;
     const requestHash = computeOrderRequestHash({
         restaurantId: input.restaurantId,
         deliveryAddress: input.deliveryAddress,
+        ...(hasDeliveryCoords
+            ? {
+                  deliveryLatitude: input.deliveryLatitude,
+                  deliveryLongitude: input.deliveryLongitude
+              }
+            : {}),
         notes: normalizedNotes,
         items: sortedItems
     });
@@ -246,6 +263,8 @@ export async function createOrder(
                     totalAmountPaise,
                     status: OrderStatus.PLACED,
                     deliveryAddress: input.deliveryAddress,
+                    deliveryLatitude: input.deliveryLatitude ?? null,
+                    deliveryLongitude: input.deliveryLongitude ?? null,
                     notes: normalizedNotes,
                     items: {
                         create: orderItemSnapshots
@@ -334,8 +353,7 @@ export async function transitionOrderStatus(params: {
     const { orderId, targetStatus, actor, note = null, reason = null } = params;
 
     let restockedRestaurantId: string | null = null;
-
-    const updatedOrder = await prisma.$transaction(async (tx) => {
+    const { updatedOrder, deliverySyncOutcome } = await prisma.$transaction(async (tx) => {
         const currentOrder = await tx.order.findUnique({
             where: { id: orderId },
             select: {
@@ -441,6 +459,31 @@ export async function transitionOrderStatus(params: {
             });
         }
 
+        // Lock rider profile before delivery sync when a rider is assigned (lock order: orders -> rider_profiles -> deliveries).
+        if (currentOrder.riderId) {
+            await tx.$queryRaw<Array<{ id: string }>>`
+                SELECT id FROM rider_profiles WHERE "userId" = ${currentOrder.riderId}::uuid FOR UPDATE
+            `;
+        }
+
+        const synced = await syncDeliveryOnOrderStatusInTx(tx, {
+            orderId,
+            riderUserId: currentOrder.riderId,
+            newOrderStatus: targetStatus
+        });
+        const syncOutcome: {
+            deliveryStatus: DeliveryStatus | null;
+            riderProfileId: string | null;
+            isTerminal: boolean;
+        } | null =
+            synced.delivery || synced.isTerminal
+                ? {
+                      deliveryStatus: synced.delivery?.status ?? null,
+                      riderProfileId: synced.riderProfileId,
+                      isTerminal: synced.isTerminal
+                  }
+                : null;
+
         // Restore finite stock quantities atomically when rejecting or cancelling.
         // Items are already sorted by menuItemId for consistent lock ordering.
         if (RESTOCKING_TARGET_STATUSES.has(targetStatus)) {
@@ -465,14 +508,29 @@ export async function transitionOrderStatus(params: {
             }
         }
 
-        return tx.order.findUniqueOrThrow({
+        const orderDetail = await tx.order.findUniqueOrThrow({
             where: { id: orderId },
             select: ORDER_DETAIL_SELECT
         });
+
+        return {
+            updatedOrder: orderDetail,
+            deliverySyncOutcome: syncOutcome
+        };
     });
 
     if (restockedRestaurantId) {
         await invalidateRestaurantMenuCache(restockedRestaurantId);
+    }
+
+    if (deliverySyncOutcome) {
+        await publishDeliveryLifecycleUpdateSafely({
+            orderId,
+            orderStatus: targetStatus,
+            deliveryStatus: deliverySyncOutcome.deliveryStatus,
+            riderProfileId: deliverySyncOutcome.riderProfileId,
+            isTerminal: deliverySyncOutcome.isTerminal
+        });
     }
 
     logger.info(
@@ -508,15 +566,15 @@ export async function assignRiderToOrder(
 
     const terminalStatuses = Array.from(TERMINAL_ORDER_STATUSES);
 
-    const updatedOrder = await prisma.$transaction(async (tx) => {
-        const currentOrder = await tx.order.findUnique({
-            where: { id: orderId },
-            select: { id: true, status: true }
-        });
-
-        if (!currentOrder) {
+    const { updatedOrder, assignedDeliveryMeta } = await prisma.$transaction(async (tx) => {
+        // Consistent lock order: orders -> rider_profiles -> deliveries
+        const orderRows = await tx.$queryRaw<Array<{ id: string; status: OrderStatus }>>`
+            SELECT id, status FROM orders WHERE id = ${orderId}::uuid FOR UPDATE
+        `;
+        if (orderRows.length === 0) {
             throw new AppError(404, "Order not found", ORDER_ERROR_CODES.ORDER_NOT_FOUND);
         }
+        const currentOrder = orderRows[0];
 
         if (TERMINAL_ORDER_STATUSES.has(currentOrder.status)) {
             throw new AppError(
@@ -525,6 +583,11 @@ export async function assignRiderToOrder(
                 ORDER_ERROR_CODES.RIDER_ASSIGNMENT_NOT_ALLOWED
             );
         }
+
+        const riderProfileRows = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM rider_profiles WHERE "userId" = ${riderId}::uuid FOR UPDATE
+        `;
+        const riderProfileId = riderProfileRows[0]?.id ?? null;
 
         const updated = await tx.order.updateMany({
             where: {
@@ -542,6 +605,27 @@ export async function assignRiderToOrder(
             );
         }
 
+        let deliveryMeta: {
+            riderProfileId: string | null;
+            previousRiderProfileId: string | null;
+            orderStatus: OrderStatus;
+            deliveryStatus: DeliveryStatus | null;
+        } | null = null;
+
+        if (riderProfileId) {
+            const { delivery, previousRiderProfileId } = await ensureDeliveryAssignedInTx(tx, {
+                orderId,
+                riderUserId: riderId,
+                riderProfileId
+            });
+            deliveryMeta = {
+                riderProfileId,
+                previousRiderProfileId,
+                orderStatus: currentOrder.status,
+                deliveryStatus: delivery.status
+            };
+        }
+
         await tx.orderStatusHistory.create({
             data: {
                 orderId,
@@ -552,11 +636,27 @@ export async function assignRiderToOrder(
             }
         });
 
-        return tx.order.findUniqueOrThrow({
+        const orderDetail = await tx.order.findUniqueOrThrow({
             where: { id: orderId },
             select: ORDER_DETAIL_SELECT
         });
+
+        return {
+            updatedOrder: orderDetail,
+            assignedDeliveryMeta: deliveryMeta
+        };
     });
+
+    if (assignedDeliveryMeta) {
+        await publishDeliveryLifecycleUpdateSafely({
+            orderId,
+            orderStatus: assignedDeliveryMeta.orderStatus,
+            deliveryStatus: assignedDeliveryMeta.deliveryStatus,
+            riderProfileId: assignedDeliveryMeta.riderProfileId,
+            previousRiderProfileId: assignedDeliveryMeta.previousRiderProfileId,
+            isTerminal: false
+        });
+    }
 
     logger.info({ orderId, riderId, assignedBy: actor.id }, "Rider assigned to order");
     return updatedOrder;

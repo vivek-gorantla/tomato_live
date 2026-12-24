@@ -33,6 +33,8 @@ export const ORDER_DETAIL_SELECT = {
     totalAmountPaise: true,
     status: true,
     deliveryAddress: true,
+    deliveryLatitude: true,
+    deliveryLongitude: true,
     notes: true,
     rejectionReason: true,
     cancellationReason: true,
