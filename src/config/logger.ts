@@ -28,8 +28,12 @@ export const logger = pino({
         "*.tokenHash",
         "*.webhookSecret",
         "*.secret",
+        "*.apiKey",
+        "apiKey",
+        "AZURE_OPENAI_API_KEY",
         "req.headers.authorization",
         "req.headers.cookie",
+        'req.headers["api-key"]',
         'req.headers["x-payment-signature"]',
         'res.headers["set-cookie"]'
     ]

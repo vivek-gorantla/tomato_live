@@ -95,6 +95,21 @@ enum WebhookEventStatus {
   FAILED
 }
 
+enum DelayReason {
+  NONE
+  RESTAURANT_PREPARATION
+  RIDER_ASSIGNMENT
+  RIDER_PICKUP
+  DELIVERY_TRANSIT
+  SYSTEM_DISPATCH
+  UNKNOWN
+}
+
+enum DelayClassificationSource {
+  AI
+  DETERMINISTIC_FALLBACK
+}
+
 model User {
   id                 String               @id @default(uuid()) @db.Uuid
   name               String
@@ -220,6 +235,7 @@ model Order {
   deliveryOffers     DeliveryOffer[]
   delivery           Delivery?
   payments           Payment[]
+  delayAnalysis      OrderDelayAnalysis?
 
   @@index([customerId, createdAt])
   @@index([restaurantId, status, createdAt])
@@ -430,4 +446,25 @@ model PaymentWebhookEvent {
   @@index([status, createdAt])
   @@index([paymentId])
   @@map("payment_webhook_events")
+}
+
+model OrderDelayAnalysis {
+  id                   String                    @id @default(uuid()) @db.Uuid
+  orderId              String                    @unique @db.Uuid
+  order                Order                     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  primaryReason        DelayReason
+  contributingReasons  DelayReason[]             @default([])
+  delayMinutes         Int
+  confidence           Float?
+  classificationSource DelayClassificationSource @default(AI)
+  metrics              Json
+  evidence             Json
+  modelDeployment      String?
+  analyzedAt           DateTime                  @default(now())
+  createdAt            DateTime                  @default(now())
+  updatedAt            DateTime                  @updatedAt
+
+  @@index([primaryReason, analyzedAt])
+  @@index([delayMinutes])
+  @@map("order_delay_analyses")
 }

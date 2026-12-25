@@ -68,3 +68,17 @@ export const refreshLimiter = rateLimit({
         code: "RATE_LIMIT_EXCEEDED"
     }
 });
+
+export const supportAskLimiter = rateLimit({
+    // 15 AI support questions per minute per authenticated customer.
+    windowMs: 60 * 1000,
+    limit: 15,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    keyGenerator: (req) => req.user?.id ?? ipKeyGenerator(req.ip ?? "127.0.0.1"),
+    message: {
+        success: false,
+        message: "Too many support requests. Please wait a moment and try again.",
+        code: "RATE_LIMIT_EXCEEDED"
+    }
+});

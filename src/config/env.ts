@@ -43,7 +43,22 @@ const envSchema = z
             .enum(["true", "false"])
             .optional()
             .transform((val) => (val === undefined ? undefined : val === "true")),
-        MOCK_PAYMENT_WEBHOOK_URL: z.string().url().optional()
+        MOCK_PAYMENT_WEBHOOK_URL: z.string().url().optional(),
+
+        AZURE_PROJECT_BASEURL: z.string().url().optional(),
+        AZURE_MODEL_DEPLOYMENT: z.string().min(1).optional(),
+        AZURE_OPENAI_SCOPE: z
+            .string()
+            .min(1)
+            .default("https://cognitiveservices.azure.com/.default"),
+        AI_ENABLED: z
+            .enum(["true", "false"])
+            .optional()
+            .transform((val) => (val === undefined ? undefined : val === "true")),
+        AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(15_000),
+        AI_MAX_RETRIES: z.coerce.number().int().min(0).max(3).default(1),
+        AI_MAX_TOOL_ITERATIONS: z.coerce.number().int().min(1).max(8).default(4),
+        AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(64).max(4096).default(512)
     })
     .superRefine((data, ctx) => {
         if (data.NODE_ENV === "production") {
@@ -104,5 +119,8 @@ export const env = {
     ENABLE_MOCK_PAYMENTS:
         parsed.data.NODE_ENV === "production"
             ? false
-            : (parsed.data.ENABLE_MOCK_PAYMENTS ?? true)
+            : (parsed.data.ENABLE_MOCK_PAYMENTS ?? true),
+    AI_ENABLED:
+        parsed.data.AI_ENABLED ??
+        Boolean(parsed.data.AZURE_PROJECT_BASEURL && parsed.data.AZURE_MODEL_DEPLOYMENT)
 };
