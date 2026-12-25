@@ -17,3 +17,4 @@ process.env.PAYMENT_WEBHOOK_SECRET ??=
     "test-payment-webhook-secret-minimum-32-chars-abc";
 process.env.PAYMENT_CURRENCY ??= "INR";
 process.env.ENABLE_MOCK_PAYMENTS ??= "true";
+process.env.AI_ENABLED ??= "false";

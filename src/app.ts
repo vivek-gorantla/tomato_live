@@ -17,6 +17,7 @@ import {
     paymentRoutes,
     paymentWebhookRoutes
 } from "./modules/payments/payment.routes.js";
+import { supportRoutes } from "./modules/support/support.routes.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFound } from "./middleware/not-found.js";
 import { requestLogger } from "./middleware/request-logger.js";
@@ -77,6 +78,7 @@ app.use("/api/v1/riders", riderRoutes);
 app.use("/api/v1/dispatch", dispatchRoutes);
 app.use("/api/v1/deliveries", deliveryRoutes);
 app.use("/api/v1/tracking", trackingRoutes);
+app.use("/api/v1/support", supportRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
