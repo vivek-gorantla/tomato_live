@@ -77,6 +77,24 @@ enum DeliveryStatus {
   CANCELLED
 }
 
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum PaymentProviderType {
+  MOCK
+  RAZORPAY
+}
+
+enum WebhookEventStatus {
+  RECEIVED
+  PROCESSED
+  IGNORED
+  FAILED
+}
+
 model User {
   id                 String               @id @default(uuid()) @db.Uuid
   name               String
@@ -98,6 +116,7 @@ model User {
   riderProfiles      RiderProfile?
   deliveryOffers     DeliveryOffer[]      @relation("RiderDeliveryOffers")
   deliveries         Delivery[]           @relation("RiderDeliveries")
+  customerPayments   Payment[]            @relation("CustomerPayments")
 
   @@map("users")
 }
@@ -200,6 +219,7 @@ model Order {
   idempotencyRecord  IdempotencyRecord?
   deliveryOffers     DeliveryOffer[]
   delivery           Delivery?
+  payments           Payment[]
 
   @@index([customerId, createdAt])
   @@index([restaurantId, status, createdAt])
@@ -361,4 +381,53 @@ model DeliveryLocationPoint {
 
   @@index([deliveryId, recordedAt])
   @@map("delivery_location_points")
+}
+
+model Payment {
+  id                String                @id @default(uuid()) @db.Uuid
+  orderId           String                @db.Uuid
+  order             Order                 @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  customerId        String                @db.Uuid
+  customer          User                  @relation("CustomerPayments", fields: [customerId], references: [id], onDelete: Restrict)
+  provider          PaymentProviderType
+  providerReference String?
+  amountPaise       Int
+  currency          String                @default("INR")
+  status            PaymentStatus         @default(PENDING)
+  attemptNumber     Int
+  idempotencyKey    String
+  requestHash       String
+  failureCode       String?
+  failureReason     String?
+  paidAt            DateTime?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  webhookEvents     PaymentWebhookEvent[]
+
+  @@unique([orderId, attemptNumber])
+  @@unique([customerId, idempotencyKey])
+  @@unique([provider, providerReference])
+  @@index([orderId, status])
+  @@index([customerId, createdAt])
+  @@map("payments")
+}
+
+model PaymentWebhookEvent {
+  id              String              @id @default(uuid()) @db.Uuid
+  provider        PaymentProviderType
+  providerEventId String
+  eventType       String
+  paymentId       String?             @db.Uuid
+  payment         Payment?            @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  payload         Json
+  status          WebhookEventStatus  @default(RECEIVED)
+  processingError String?
+  processedAt     DateTime?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@unique([provider, providerEventId])
+  @@index([status, createdAt])
+  @@index([paymentId])
+  @@map("payment_webhook_events")
 }
