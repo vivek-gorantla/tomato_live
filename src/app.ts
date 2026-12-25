@@ -12,6 +12,11 @@ import { riderRoutes } from "./modules/riders/rider.routes.js";
 import { dispatchRoutes } from "./modules/dispatch/dispatch.routes.js";
 import { deliveryRoutes } from "./modules/tracking/delivery.routes.js";
 import { trackingRoutes } from "./modules/tracking/tracking.routes.js";
+import {
+    mockPaymentRoutes,
+    paymentRoutes,
+    paymentWebhookRoutes
+} from "./modules/payments/payment.routes.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFound } from "./middleware/not-found.js";
 import { requestLogger } from "./middleware/request-logger.js";
@@ -45,20 +50,29 @@ app.use(
             "Authorization",
             "X-Request-ID",
             "Idempotency-Key",
-            "Last-Event-ID"
+            "Last-Event-ID",
+            "X-Payment-Signature",
+            "X-Payment-Event-Id"
         ]
     })
 );
-app.use(express.json({ limit: "1mb" }));
-app.use(cookieParser());
-
 app.use(requestLogger);
 app.use("/api", globalLimiter);
+
+// Webhook routes MUST be registered before express.json() to preserve raw request bytes.
+app.use("/api/v1/payments/webhooks", paymentWebhookRoutes);
+
+app.use(express.json({ limit: "1mb" }));
+app.use(cookieParser());
 
 app.use("/api/v1/health", healthRoutes);
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/restaurants", restaurantRoutes);
 app.use("/api/v1/orders", orderRoutes);
+app.use("/api/v1/payments", paymentRoutes);
+if (env.NODE_ENV !== "production" && env.ENABLE_MOCK_PAYMENTS) {
+    app.use("/api/v1/mock-payments", mockPaymentRoutes);
+}
 app.use("/api/v1/riders", riderRoutes);
 app.use("/api/v1/dispatch", dispatchRoutes);
 app.use("/api/v1/deliveries", deliveryRoutes);
