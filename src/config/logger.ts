@@ -26,8 +26,11 @@ export const logger = pino({
         "*.accessToken",
         "*.refreshToken",
         "*.tokenHash",
+        "*.webhookSecret",
+        "*.secret",
         "req.headers.authorization",
         "req.headers.cookie",
+        'req.headers["x-payment-signature"]',
         'res.headers["set-cookie"]'
     ]
 });

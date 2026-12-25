@@ -32,6 +32,7 @@ import {
 } from "./idempotency.service.js";
 import {
     assertOrderTransitionAllowed,
+    getTransitionRule,
     RESTOCKING_TARGET_STATUSES,
     TERMINAL_ORDER_STATUSES,
     type OrderActor
@@ -544,6 +545,98 @@ export async function transitionOrderStatus(params: {
     );
 
     return updatedOrder;
+}
+
+/**
+ * Transaction-safe order confirmation invoked by the Payments module after a
+ * verified payment succeeds. Reuses the Orders state machine transition rules
+ * and optimistic CAS update without duplicating order lifecycle logic.
+ *
+ * Caller SHOULD already hold a FOR UPDATE lock on the `orders` row.
+ */
+export async function confirmOrderOnPaymentInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+        orderId: string;
+        paymentId: string;
+        provider: string;
+        providerReference: string;
+        note?: string | null;
+    }
+): Promise<{
+    id: string;
+    status: OrderStatus;
+    customerId: string;
+    totalAmountPaise: number;
+}> {
+    const { orderId, paymentId, provider, providerReference, note = null } = params;
+
+    const currentOrder = await tx.order.findUnique({
+        where: { id: orderId },
+        select: {
+            id: true,
+            status: true,
+            customerId: true,
+            totalAmountPaise: true
+        }
+    });
+
+    if (!currentOrder) {
+        throw new AppError(404, "Order not found", ORDER_ERROR_CODES.ORDER_NOT_FOUND);
+    }
+
+    const rule = getTransitionRule(currentOrder.status, OrderStatus.CONFIRMED);
+    if (!rule) {
+        throw new AppError(
+            409,
+            `Invalid order status transition from ${currentOrder.status} to ${OrderStatus.CONFIRMED}`,
+            ORDER_ERROR_CODES.INVALID_STATUS_TRANSITION,
+            {
+                orderId: currentOrder.id,
+                currentStatus: currentOrder.status,
+                targetStatus: OrderStatus.CONFIRMED
+            }
+        );
+    }
+
+    const updated = await tx.order.updateMany({
+        where: {
+            id: orderId,
+            status: currentOrder.status
+        },
+        data: {
+            status: OrderStatus.CONFIRMED
+        }
+    });
+
+    if (updated.count !== 1) {
+        throw new AppError(
+            409,
+            "Order status was modified concurrently. Please refresh and retry.",
+            ORDER_ERROR_CODES.ORDER_STATUS_CONFLICT
+        );
+    }
+
+    await tx.orderStatusHistory.create({
+        data: {
+            orderId,
+            previousStatus: currentOrder.status,
+            newStatus: OrderStatus.CONFIRMED,
+            // OrderStatusHistory.changedBy is a non-null FK to users.id; attribute
+            // the verified payment confirmation to the paying customer with audit note.
+            changedBy: currentOrder.customerId,
+            note:
+                note ??
+                `Order confirmed via ${provider} payment ${paymentId} (ref: ${providerReference})`
+        }
+    });
+
+    return {
+        id: currentOrder.id,
+        status: OrderStatus.CONFIRMED,
+        customerId: currentOrder.customerId,
+        totalAmountPaise: currentOrder.totalAmountPaise
+    };
 }
 
 export async function assignRiderToOrder(

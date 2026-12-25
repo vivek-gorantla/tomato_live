@@ -30,9 +30,40 @@ const envSchema = z
                     .map((origin) => origin.trim())
                     .filter(Boolean)
             ),
-        COOKIE_DOMAIN: z.string().optional()
+        COOKIE_DOMAIN: z.string().optional(),
+
+        PAYMENT_WEBHOOK_SECRET: z.string().min(16).optional(),
+        PAYMENT_CURRENCY: z
+            .string()
+            .trim()
+            .toUpperCase()
+            .regex(/^[A-Z]{3}$/, "PAYMENT_CURRENCY must be a 3-letter ISO currency code")
+            .default("INR"),
+        ENABLE_MOCK_PAYMENTS: z
+            .enum(["true", "false"])
+            .optional()
+            .transform((val) => (val === undefined ? undefined : val === "true")),
+        MOCK_PAYMENT_WEBHOOK_URL: z.string().url().optional()
     })
     .superRefine((data, ctx) => {
+        if (data.NODE_ENV === "production") {
+            if (!data.PAYMENT_WEBHOOK_SECRET || data.PAYMENT_WEBHOOK_SECRET.length < 32) {
+                ctx.addIssue({
+                    code: "custom",
+                    path: ["PAYMENT_WEBHOOK_SECRET"],
+                    message:
+                        "PAYMENT_WEBHOOK_SECRET must be set and at least 32 characters in production"
+                });
+            }
+            if (data.ENABLE_MOCK_PAYMENTS === true) {
+                ctx.addIssue({
+                    code: "custom",
+                    path: ["ENABLE_MOCK_PAYMENTS"],
+                    message: "ENABLE_MOCK_PAYMENTS cannot be enabled in production"
+                });
+            }
+        }
+
         if (data.JWT_ACCESS_SECRET === data.JWT_REFRESH_SECRET) {
             ctx.addIssue({
                 code: "custom",
@@ -66,4 +97,12 @@ if (!parsed.success) {
     process.exit(1);
 }
 
-export const env = parsed.data;
+export const env = {
+    ...parsed.data,
+    PAYMENT_WEBHOOK_SECRET:
+        parsed.data.PAYMENT_WEBHOOK_SECRET ?? "dev-only-insecure-webhook-secret-change-me",
+    ENABLE_MOCK_PAYMENTS:
+        parsed.data.NODE_ENV === "production"
+            ? false
+            : (parsed.data.ENABLE_MOCK_PAYMENTS ?? true)
+};

@@ -6,6 +6,8 @@ import {
     DISPATCH_RETRY_CONFIG
 } from "../dispatch.constants.js";
 import { TRACKING_EVENTS } from "../../tracking/tracking.constants.js";
+import { PAYMENT_EVENTS } from "../../payments/payment.constants.js";
+import { publishPaymentOutboxEvent } from "../../payments/payment-events.publisher.js";
 import { enqueueDispatchOrder } from "../queues/dispatch.queue.js";
 import { enqueueOfferExpiry } from "../queues/expiry.queue.js";
 
@@ -45,6 +47,10 @@ export async function publishOutboxEvent(event: ClaimedOutboxEvent): Promise<voi
                 throw new Error(`OFFER_CREATED event ${event.id} has invalid expiresAt`);
             }
             await enqueueOfferExpiry(offerId, expiresAt);
+            return;
+        }
+        case PAYMENT_EVENTS.ORDER_CONFIRMED: {
+            await publishPaymentOutboxEvent(event);
             return;
         }
         case TRACKING_EVENTS.DELIVERY_ASSIGNED:
