@@ -10,6 +10,11 @@ import {
     filterRidersByCapacity,
     findNearByRiders
 } from "./dispatch.service.js";
+import {
+    fetchActiveRoutesForRiders,
+    rankCandidatesWithBatching
+} from "./batching.service.js";
+import { computeZoneSurge } from "./surge.service.js";
 import { createDeliveryOffer } from "./delivery-offer.service.js";
 import { DISPATCH_ERROR_CODES } from "./dispatch.constants.js";
 import type {
@@ -43,9 +48,16 @@ function mapOrderLevelRaceError(code: string): DispatchSkipReason | null {
 
 export async function findCandidateRidersForOrder(
     orderId: string,
-    coordinates: Coordinates
+    coordinates: Coordinates,
+    options?: {
+        radiusKm?: number;
+        dropoff?: Coordinates | null;
+        extraBatchDetourKm?: number;
+    }
 ): Promise<EligibleRider[]> {
-    const nearbyRiders = await findNearByRiders(coordinates);
+    const nearbyRiders = options?.radiusKm
+        ? await findNearByRiders(coordinates, options.radiusKm)
+        : await findNearByRiders(coordinates);
     if (nearbyRiders.length === 0) {
         return [];
     }
@@ -75,17 +87,44 @@ export async function findCandidateRidersForOrder(
         (rider) => !excludedRiderUserIds.has(rider.userId)
     );
 
+    if (candidates.length === 0) {
+        return [];
+    }
+
+    // Apply route-aware 2-order batching for riders who already hold an active order.
+    const busyRiderUserIds = candidates
+        .filter((rider) => rider.activeOrderCount > 0)
+        .map((rider) => rider.userId);
+
+    let orderedCandidates = candidates;
+    if (busyRiderUserIds.length > 0) {
+        const activeRoutes = await fetchActiveRoutesForRiders(busyRiderUserIds);
+        if (activeRoutes.size > 0) {
+            const ranked = rankCandidatesWithBatching({
+                candidates,
+                newOrderId: orderId,
+                newPickup: coordinates,
+                newDropoff: options?.dropoff ?? null,
+                activeRoutesByUserId: activeRoutes,
+                extraDetourKm: options?.extraBatchDetourKm ?? 0
+            });
+            // Keep compatible route-scored order; if none pass strict detour caps
+            // (all candidates busy with incompatible routes), fall back to distance order.
+            orderedCandidates = ranked.length > 0 ? ranked : candidates;
+        }
+    }
+
     logger.debug(
         {
             orderId,
             eligibleCount: eligibleRiders.length,
             excludedCount: eligibleRiders.length - candidates.length,
-            candidateCount: candidates.length
+            candidateCount: orderedCandidates.length
         },
         "Selected candidate riders for order dispatch"
     );
 
-    return candidates;
+    return orderedCandidates;
 }
 
 export async function dispatchOrder(orderId: string): Promise<DispatchOrderResult> {
@@ -95,6 +134,8 @@ export async function dispatchOrder(orderId: string): Promise<DispatchOrderResul
             id: true,
             status: true,
             riderId: true,
+            deliveryLatitude: true,
+            deliveryLongitude: true,
             restaurant: {
                 select: {
                     latitude: true,
@@ -152,9 +193,24 @@ export async function dispatchOrder(orderId: string): Promise<DispatchOrderResul
         return { dispatched: false, reason: "PENDING_OFFER_EXISTS" };
     }
 
-    const candidates = await findCandidateRidersForOrder(orderId, {
-        latitude,
-        longitude
+    const pickup: Coordinates = { latitude, longitude };
+    const dropoff: Coordinates | null =
+        order.deliveryLatitude !== null &&
+        order.deliveryLatitude !== undefined &&
+        order.deliveryLongitude !== null &&
+        order.deliveryLongitude !== undefined
+            ? {
+                  latitude: order.deliveryLatitude,
+                  longitude: order.deliveryLongitude
+              }
+            : null;
+
+    const surge = await computeZoneSurge(pickup);
+    const candidates = await findCandidateRidersForOrder(orderId, pickup, {
+        radiusKm:
+            surge.level === "NORMAL" ? undefined : surge.recommendedRadiusKm,
+        dropoff,
+        extraBatchDetourKm: surge.extraBatchDetourKm
     });
 
     if (candidates.length === 0) {
@@ -177,7 +233,11 @@ export async function dispatchOrder(orderId: string): Promise<DispatchOrderResul
                     orderId,
                     offerId: offer.id,
                     riderId: candidate.userId,
-                    distanceKm: candidate.distanceKm
+                    distanceKm: candidate.distanceKm,
+                    batched: candidate.activeOrderCount > 0,
+                    surgeLevel: surge.level,
+                    surgeMultiplier: surge.multiplier,
+                    searchRadiusKm: surge.recommendedRadiusKm
                 },
                 "Dispatched delivery offer to nearest eligible rider"
             );
