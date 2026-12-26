@@ -5,6 +5,7 @@ import {
     IdempotencyStatus,
     OrderStatus,
     OutboxStatus,
+    PaymentStatus,
     Role,
     UserStatus
 } from "../../generated/prisma/enums.js";
@@ -350,8 +351,16 @@ export async function transitionOrderStatus(params: {
     actor: OrderActor;
     note?: string | null;
     reason?: string | null;
+    requirePaymentForConfirm?: boolean;
 }): Promise<OrderDetail> {
-    const { orderId, targetStatus, actor, note = null, reason = null } = params;
+    const {
+        orderId,
+        targetStatus,
+        actor,
+        note = null,
+        reason = null,
+        requirePaymentForConfirm = false
+    } = params;
 
     let restockedRestaurantId: string | null = null;
     const { updatedOrder, deliverySyncOutcome } = await prisma.$transaction(async (tx) => {
@@ -393,6 +402,28 @@ export async function transitionOrderStatus(params: {
             targetStatus,
             actor
         );
+
+        // M6 safeguard: never accept/confirm an unpaid order when enforced.
+        if (
+            requirePaymentForConfirm &&
+            currentOrder.status === OrderStatus.PLACED &&
+            targetStatus === OrderStatus.CONFIRMED
+        ) {
+            const succeededPayment = await tx.payment.findFirst({
+                where: {
+                    orderId,
+                    status: PaymentStatus.SUCCEEDED
+                },
+                select: { id: true }
+            });
+            if (!succeededPayment) {
+                throw new AppError(
+                    402,
+                    "Payment must succeed before an order can be accepted",
+                    ORDER_ERROR_CODES.PAYMENT_REQUIRED
+                );
+            }
+        }
 
         // Optimistic compare-and-swap ensures concurrent transitions cannot double-apply or double-restock.
         const updated = await tx.order.updateMany({

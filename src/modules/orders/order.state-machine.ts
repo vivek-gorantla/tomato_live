@@ -59,6 +59,10 @@ const ALLOWED_TRANSITIONS: Readonly<
             allowedRoles: [Role.RESTAURANT, Role.ADMIN],
             ownershipScopes: ["RESTAURANT_OWNER"]
         },
+        [OrderStatus.READY_FOR_PICKUP]: {
+            allowedRoles: [Role.RESTAURANT, Role.ADMIN],
+            ownershipScopes: ["RESTAURANT_OWNER"]
+        },
         [OrderStatus.CANCELLED]: {
             allowedRoles: [Role.CUSTOMER, Role.RESTAURANT, Role.ADMIN],
             ownershipScopes: ["CUSTOMER", "RESTAURANT_OWNER"]

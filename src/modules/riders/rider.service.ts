@@ -314,8 +314,11 @@ async function countActiveDeliveries(riderUserId: string): Promise<number> {
     });
 }
 
-function computeAvailableCapacity(activeDeliveries: number): number {
-    return Math.max(0, RIDER_CAPACITY_CONFIG.MAX_CONCURRENT_DELIVERIES - activeDeliveries);
+function computeAvailableCapacity(
+    activeDeliveries: number,
+    maxCapacity: number = RIDER_CAPACITY_CONFIG.MAX_CONCURRENT_DELIVERIES
+): number {
+    return Math.max(0, maxCapacity - activeDeliveries);
 }
 
 export async function getRiderCapacity(
@@ -325,7 +328,7 @@ export async function getRiderCapacity(
 
     const rider = await prisma.riderProfile.findUnique({
         where: { userId: actor.id },
-        select: { id: true }
+        select: { id: true, capacity: true }
     });
 
     if (!rider) {
@@ -337,8 +340,8 @@ export async function getRiderCapacity(
     }
 
     const activeDeliveries = await countActiveDeliveries(actor.id);
-    const maxCapacity = RIDER_CAPACITY_CONFIG.MAX_CONCURRENT_DELIVERIES;
-    const availableCapacity = computeAvailableCapacity(activeDeliveries);
+    const maxCapacity = rider.capacity ?? RIDER_CAPACITY_CONFIG.MAX_CONCURRENT_DELIVERIES;
+    const availableCapacity = computeAvailableCapacity(activeDeliveries, maxCapacity);
 
     return {
         riderId: rider.id,
@@ -356,7 +359,8 @@ export async function isRiderEligibleForDelivery(
         where: { userId: riderUserId },
         select: {
             id: true,
-            status: true
+            status: true,
+            capacity: true
         }
     });
 
@@ -387,7 +391,8 @@ export async function isRiderEligibleForDelivery(
     }
 
     const activeDeliveries = await countActiveDeliveries(riderUserId);
-    const availableCapacity = computeAvailableCapacity(activeDeliveries);
+    const maxCapacity = rider.capacity ?? RIDER_CAPACITY_CONFIG.MAX_CONCURRENT_DELIVERIES;
+    const availableCapacity = computeAvailableCapacity(activeDeliveries, maxCapacity);
 
     if (availableCapacity === 0) {
         return {

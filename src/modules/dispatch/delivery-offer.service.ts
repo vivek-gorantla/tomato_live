@@ -189,6 +189,13 @@ export async function createDeliveryOffer(
                 );
             }
 
+            const riderProfile = await tx.riderProfile.findUnique({
+                where: { userId: riderId },
+                select: { capacity: true }
+            });
+            const maxActiveOrders =
+                riderProfile?.capacity ?? DISPATCH_CONFIG.RIDER_MAX_ACTIVE_ORDERS;
+
             const activeOrderCount = await tx.order.count({
                 where: {
                     riderId,
@@ -198,7 +205,7 @@ export async function createDeliveryOffer(
                 }
             });
 
-            if (activeOrderCount >= DISPATCH_CONFIG.RIDER_MAX_ACTIVE_ORDERS) {
+            if (activeOrderCount >= maxActiveOrders) {
                 throw new AppError(
                     409,
                     "Rider has reached maximum concurrent active deliveries",
@@ -434,7 +441,8 @@ export async function acceptDeliveryOffer(
                 where: { userId: actor.id },
                 select: {
                     id: true,
-                    status: true
+                    status: true,
+                    capacity: true
                 }
             });
 
@@ -454,6 +462,9 @@ export async function acceptDeliveryOffer(
                 );
             }
 
+            const maxActiveOrders =
+                riderProfile.capacity ?? DISPATCH_CONFIG.RIDER_MAX_ACTIVE_ORDERS;
+
             const activeOrderCount = await tx.order.count({
                 where: {
                     riderId: actor.id,
@@ -463,7 +474,7 @@ export async function acceptDeliveryOffer(
                 }
             });
 
-            if (activeOrderCount >= DISPATCH_CONFIG.RIDER_MAX_ACTIVE_ORDERS) {
+            if (activeOrderCount >= maxActiveOrders) {
                 throw new AppError(
                     409,
                     "Rider has reached maximum concurrent active deliveries",

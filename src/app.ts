@@ -18,6 +18,13 @@ import {
     paymentWebhookRoutes
 } from "./modules/payments/payment.routes.js";
 import { supportRoutes } from "./modules/support/support.routes.js";
+import {
+    compatOrderRoutes,
+    compatPaymentWebhookRoutes,
+    compatRiderRoutes,
+    compatSupportRoutes,
+    evalRoutes
+} from "./modules/compat/compat.routes.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFound } from "./middleware/not-found.js";
 import { requestLogger } from "./middleware/request-logger.js";
@@ -53,7 +60,8 @@ app.use(
             "Idempotency-Key",
             "Last-Event-ID",
             "X-Payment-Signature",
-            "X-Payment-Event-Id"
+            "X-Payment-Event-Id",
+            "X-Signature"
         ]
     })
 );
@@ -62,9 +70,18 @@ app.use("/api", globalLimiter);
 
 // Webhook routes MUST be registered before express.json() to preserve raw request bytes.
 app.use("/api/v1/payments/webhooks", paymentWebhookRoutes);
+app.use("/api/payments", compatPaymentWebhookRoutes);
 
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
+
+// Contract routes matching the evaluation specification (/api/*)
+app.use("/api/orders", compatOrderRoutes);
+app.use("/api/riders", compatRiderRoutes);
+app.use("/api/support", compatSupportRoutes);
+if (env.ENABLE_EVAL_HOOKS) {
+    app.use("/api/eval", evalRoutes);
+}
 
 app.use("/api/v1/health", healthRoutes);
 app.use("/api/v1/auth", authRoutes);

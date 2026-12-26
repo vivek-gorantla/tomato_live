@@ -17,6 +17,7 @@ export const RIDER_PROFILE_SELECT = {
     licenceNumber: true,
     vehicleModel: true,
     vehicleRegistration: true,
+    capacity: true,
     status: true,
     createdAt: true,
     updatedAt: true

@@ -302,6 +302,7 @@ model RiderProfile {
   licenceNumber       String      @unique
   vehicleModel        String
   vehicleRegistration String?     @unique
+  capacity            Int         @default(2)
   status              RiderStatus @default(OFFLINE)
   createdAt           DateTime    @default(now())
   updatedAt           DateTime    @updatedAt

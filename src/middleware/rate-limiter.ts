@@ -7,7 +7,24 @@ export const globalLimiter = rateLimit({
     standardHeaders: "draft-8",
     legacyHeaders: false,
     // Rider GPS ingestion runs every 3-5s and uses its own per-rider limiter.
-    skip: (req) => req.method === "PATCH" && req.path === "/v1/riders/location",
+    // Webhook deliveries and eval actor setup also bypass the IP-wide limiter.
+    skip: (req) =>
+        (req.method === "PATCH" && req.path === "/v1/riders/location") ||
+        (req.method === "POST" && /^\/riders\/[^/]+\/location$/.test(req.path)) ||
+        (req.method === "POST" && req.path === "/payments/webhook") ||
+        (req.method === "POST" && req.path === "/eval/actors") ||
+        (req.method === "POST" &&
+            /^\/orders\/?$/.test(req.path) &&
+            process.env.ENABLE_EVAL_HOOKS === "true") ||
+        (req.method === "POST" &&
+            /^\/orders\/[^/]+\/status$/.test(req.path) &&
+            process.env.ENABLE_EVAL_HOOKS === "true") ||
+        (req.method === "GET" &&
+            /^\/riders\/[^/]+\/offers$/.test(req.path) &&
+            process.env.ENABLE_EVAL_HOOKS === "true") ||
+        (req.method === "POST" &&
+            /^\/riders\/[^/]+\/offers\/[^/]+\/accept$/.test(req.path) &&
+            process.env.ENABLE_EVAL_HOOKS === "true"),
     message: {
         success: false,
         message: "Too many requests. Please try again later.",
