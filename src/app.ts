@@ -2,8 +2,10 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
+import swaggerUi from "swagger-ui-express";
 
 import { env } from "./config/env.js";
+import { openApiSpec } from "./docs/openapi.js";
 import { healthRoutes } from "./routes/health.routes.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
 import { restaurantRoutes } from "./modules/restaurants/restaurant.routes.js";
@@ -74,6 +76,26 @@ app.use("/api/payments", compatPaymentWebhookRoutes);
 
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
+
+// OpenAPI documentation (relaxed CSP only on Swagger UI route).
+app.get("/docs/openapi.json", (_req, res) => {
+    res.status(200).json(openApiSpec);
+});
+app.use(
+    "/docs",
+    helmet.contentSecurityPolicy({
+        directives: {
+            defaultSrc: ["'self'"],
+            scriptSrc: ["'self'", "'unsafe-inline'"],
+            styleSrc: ["'self'", "'unsafe-inline'"],
+            imgSrc: ["'self'", "data:"]
+        }
+    }),
+    swaggerUi.serve,
+    swaggerUi.setup(openApiSpec, {
+        customSiteTitle: "Tomato Live API Docs"
+    })
+);
 
 // Contract routes matching the evaluation specification (/api/*)
 app.use("/api/orders", compatOrderRoutes);
