@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 180" width="1200" height="180" role="img" aria-label="Animated live production benchmark metrics">
+  <defs>
+    <linearGradient id="mbg" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#172033"/>
+    </linearGradient>
+    <linearGradient id="barGreen" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#059669"/><stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="barBlue" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2563EB"/><stop offset="100%" stop-color="#60A5FA"/>
+    </linearGradient>
+    <linearGradient id="barRed" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#E23744"/><stop offset="100%" stop-color="#FB7185"/>
+    </linearGradient>
+    <linearGradient id="barPurple" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#7C3AED"/><stop offset="100%" stop-color="#C084FC"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="180" rx="16" fill="url(#mbg)" stroke="#334155" stroke-width="1.5"/>
+
+  <g font-family="Inter, Segoe UI, system-ui, sans-serif">
+    <!-- Metric 1 -->
+    <g transform="translate(32, 28)">
+      <rect width="265" height="124" rx="12" fill="#1E293B" stroke="#334155"/>
+      <text x="20" y="34" font-size="11.5" font-weight="700" fill="#94A3B8" letter-spacing="0.8">LIVE RAILWAY ORDERS</text>
+      <text x="20" y="76" font-size="34" font-weight="900" fill="#FFFFFF">300 / 300</text>
+      <rect x="20" y="96" width="225" height="9" rx="4.5" fill="#0F172A"/>
+      <rect x="20" y="96" width="0" height="9" rx="4.5" fill="url(#barGreen)">
+        <animate attributeName="width" values="0;225;225" keyTimes="0;0.4;1" dur="3.5s" repeatCount="indefinite"/>
+      </rect>
+    </g>
+
+    <!-- Metric 2 -->
+    <g transform="translate(321, 28)">
+      <rect width="265" height="124" rx="12" fill="#1E293B" stroke="#334155"/>
+      <text x="20" y="34" font-size="11.5" font-weight="700" fill="#94A3B8" letter-spacing="0.8">GPS PINGS (0 FAILED)</text>
+      <text x="20" y="76" font-size="34" font-weight="900" fill="#FFFFFF">2,470</text>
+      <rect x="20" y="96" width="225" height="9" rx="4.5" fill="#0F172A"/>
+      <rect x="20" y="96" width="0" height="9" rx="4.5" fill="url(#barBlue)">
+        <animate attributeName="width" values="0;225;225" keyTimes="0;0.45;1" dur="3.5s" repeatCount="indefinite"/>
+      </rect>
+    </g>
+
+    <!-- Metric 3 -->
+    <g transform="translate(610, 28)">
+      <rect width="265" height="124" rx="12" fill="#1E293B" stroke="#334155"/>
+      <text x="20" y="34" font-size="11.5" font-weight="700" fill="#94A3B8" letter-spacing="0.8">DOUBLE ASSIGNMENTS</text>
+      <text x="20" y="76" font-size="34" font-weight="900" fill="#34D399">0</text>
+      <text x="54" y="72" font-size="13" font-weight="700" fill="#94A3B8">· 0 Cap Violations</text>
+      <rect x="20" y="96" width="225" height="9" rx="4.5" fill="#0F172A"/>
+      <rect x="20" y="96" width="0" height="9" rx="4.5" fill="url(#barRed)">
+        <animate attributeName="width" values="0;225;225" keyTimes="0;0.5;1" dur="3.5s" repeatCount="indefinite"/>
+      </rect>
+    </g>
+
+    <!-- Metric 4 -->
+    <g transform="translate(899, 28)">
+      <rect width="269" height="124" rx="12" fill="#1E293B" stroke="#334155"/>
+      <text x="20" y="34" font-size="11.5" font-weight="700" fill="#94A3B8" letter-spacing="0.8">LIVE RUBRIC CHECKS</text>
+      <text x="20" y="76" font-size="34" font-weight="900" fill="#FFFFFF">27 / 27</text>
+      <rect x="20" y="96" width="229" height="9" rx="4.5" fill="#0F172A"/>
+      <rect x="20" y="96" width="0" height="9" rx="4.5" fill="url(#barPurple)">
+        <animate attributeName="width" values="0;229;229" keyTimes="0;0.55;1" dur="3.5s" repeatCount="indefinite"/>
+      </rect>
+    </g>
+  </g>
+</svg>
