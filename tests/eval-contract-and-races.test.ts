@@ -173,7 +173,7 @@ describe("Evaluation Contract & Dispatch Races (Integration)", () => {
             .post("/api/payments/webhook")
             .set("Content-Type", "application/json")
             .set("X-Signature", forged.sig)
-            .send(forged.raw);
+            .send(forged.raw.toString("utf8"));
         expect(forgedRes.status).toBe(401);
 
         // Expired timestamp -> 401
@@ -182,7 +182,7 @@ describe("Evaluation Contract & Dispatch Races (Integration)", () => {
             .post("/api/payments/webhook")
             .set("Content-Type", "application/json")
             .set("X-Signature", stale.sig)
-            .send(stale.raw);
+            .send(stale.raw.toString("utf8"));
         expect(staleRes.status).toBe(401);
 
         // Valid webhook confirms order
@@ -191,7 +191,7 @@ describe("Evaluation Contract & Dispatch Races (Integration)", () => {
             .post("/api/payments/webhook")
             .set("Content-Type", "application/json")
             .set("X-Signature", valid.sig)
-            .send(valid.raw);
+            .send(valid.raw.toString("utf8"));
         expect(okRes.status).toBe(200);
         expect(okRes.body.status).toBe("PROCESSED");
         expect(okRes.body.order_status).toBe(OrderStatus.CONFIRMED);
@@ -201,7 +201,7 @@ describe("Evaluation Contract & Dispatch Races (Integration)", () => {
             .post("/api/payments/webhook")
             .set("Content-Type", "application/json")
             .set("X-Signature", valid.sig)
-            .send(valid.raw);
+            .send(valid.raw.toString("utf8"));
         expect(replayRes.status).toBe(200);
         expect(replayRes.body.duplicate).toBe(true);
     });
@@ -222,7 +222,7 @@ describe("Evaluation Contract & Dispatch Races (Integration)", () => {
                 .post("/api/payments/webhook")
                 .set("Content-Type", "application/json")
                 .set("X-Signature", sig)
-                .send(raw);
+                .send(raw.toString("utf8"));
 
             const readyRes = await request(app)
                 .post(`/api/orders/${order.id}/status`)
@@ -269,16 +269,22 @@ describe("Evaluation Contract & Dispatch Races (Integration)", () => {
             createDeliveryOffer({ orderId: o2.id, riderId: acceptActor.id })
         ).rejects.toMatchObject({ statusCode: 409 });
 
-        // Late accept after expiry returns 409 OFFER_EXPIRED
+        // Late accept after expiry returns 409 OFFER_EXPIRED.
+        // Reuse any pending offer created by a background worker, or create one directly.
         const otherRider = acceptActor.id === rider1.id ? rider2 : rider1;
         await prisma.riderProfile.update({
             where: { id: otherRider.profile_id },
             data: { status: RiderStatus.AVAILABLE }
         });
-        const lateOffer = await createDeliveryOffer({
-            orderId: o2.id,
-            riderId: otherRider.id
+        const existingO2Offer = await prisma.deliveryOffer.findFirst({
+            where: { orderId: o2.id, status: DeliveryOfferStatus.PENDING }
         });
+        const lateOffer =
+            existingO2Offer ??
+            (await createDeliveryOffer({
+                orderId: o2.id,
+                riderId: otherRider.id
+            }));
         await prisma.deliveryOffer.update({
             where: { id: lateOffer.id },
             data: { expiresAt: new Date(Date.now() - 5000) }
@@ -286,7 +292,7 @@ describe("Evaluation Contract & Dispatch Races (Integration)", () => {
         await expect(
             acceptDeliveryOffer({
                 offerId: lateOffer.id,
-                actor: { id: otherRider.id, role: "RIDER" }
+                actor: { id: lateOffer.riderId, role: "RIDER" }
             })
         ).rejects.toMatchObject({ statusCode: 409, code: "OFFER_EXPIRED" });
     });

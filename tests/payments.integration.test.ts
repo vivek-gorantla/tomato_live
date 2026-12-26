@@ -362,13 +362,13 @@ describe("Payments Module (integration & concurrency)", () => {
                 .set("Content-Type", "application/json")
                 .set("x-payment-signature", dupEvent.signature)
                 .set("x-payment-event-id", dupEvent.eventId)
-                .send(dupEvent.rawBody),
+                .send(dupEvent.rawBody.toString("utf8")),
             request(app)
                 .post("/api/v1/payments/webhooks/mock")
                 .set("Content-Type", "application/json")
                 .set("x-payment-signature", dupEvent.signature)
                 .set("x-payment-event-id", dupEvent.eventId)
-                .send(dupEvent.rawBody)
+                .send(dupEvent.rawBody.toString("utf8"))
         ]);
 
         expect(wh1.status).toBe(200);
@@ -419,13 +419,13 @@ describe("Payments Module (integration & concurrency)", () => {
                 .set("Content-Type", "application/json")
                 .set("x-payment-signature", successEvt.signature)
                 .set("x-payment-event-id", successEvt.eventId)
-                .send(successEvt.rawBody),
+                .send(successEvt.rawBody.toString("utf8")),
             request(app)
                 .post("/api/v1/payments/webhooks/mock")
                 .set("Content-Type", "application/json")
                 .set("x-payment-signature", failEvt.signature)
                 .set("x-payment-event-id", failEvt.eventId)
-                .send(failEvt.rawBody)
+                .send(failEvt.rawBody.toString("utf8"))
         ]);
 
         const [finalPay2, finalOrder2, outbox2] = await Promise.all([
