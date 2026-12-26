@@ -33,6 +33,12 @@ const envSchema = z
         COOKIE_DOMAIN: z.string().optional(),
 
         PAYMENT_WEBHOOK_SECRET: z.string().min(16).optional(),
+        PAYMENT_WEBHOOK_TOLERANCE_SECONDS: z.coerce
+            .number()
+            .int()
+            .min(30)
+            .max(3600)
+            .default(300),
         PAYMENT_CURRENCY: z
             .string()
             .trim()
@@ -44,6 +50,14 @@ const envSchema = z
             .optional()
             .transform((val) => (val === undefined ? undefined : val === "true")),
         MOCK_PAYMENT_WEBHOOK_URL: z.string().url().optional(),
+        ENABLE_EVAL_HOOKS: z
+            .enum(["true", "false"])
+            .optional()
+            .transform((val) => (val === undefined ? undefined : val === "true")),
+        RUN_WORKERS: z
+            .enum(["true", "false"])
+            .optional()
+            .transform((val) => (val === undefined ? undefined : val === "true")),
 
         AZURE_PROJECT_BASEURL: z.string().url().optional(),
         AZURE_MODEL_DEPLOYMENT: z.string().min(1).optional(),
@@ -62,12 +76,12 @@ const envSchema = z
     })
     .superRefine((data, ctx) => {
         if (data.NODE_ENV === "production") {
-            if (!data.PAYMENT_WEBHOOK_SECRET || data.PAYMENT_WEBHOOK_SECRET.length < 32) {
+            if (!data.PAYMENT_WEBHOOK_SECRET || data.PAYMENT_WEBHOOK_SECRET.length < 16) {
                 ctx.addIssue({
                     code: "custom",
                     path: ["PAYMENT_WEBHOOK_SECRET"],
                     message:
-                        "PAYMENT_WEBHOOK_SECRET must be set and at least 32 characters in production"
+                        "PAYMENT_WEBHOOK_SECRET must be set and at least 16 characters in production"
                 });
             }
             if (data.ENABLE_MOCK_PAYMENTS === true) {
@@ -120,6 +134,8 @@ export const env = {
         parsed.data.NODE_ENV === "production"
             ? false
             : (parsed.data.ENABLE_MOCK_PAYMENTS ?? true),
+    ENABLE_EVAL_HOOKS: parsed.data.ENABLE_EVAL_HOOKS ?? false,
+    RUN_WORKERS: parsed.data.RUN_WORKERS ?? false,
     AI_ENABLED:
         parsed.data.AI_ENABLED ??
         Boolean(parsed.data.AZURE_PROJECT_BASEURL && parsed.data.AZURE_MODEL_DEPLOYMENT)

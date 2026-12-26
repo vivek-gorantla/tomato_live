@@ -204,7 +204,8 @@ export async function filterRidersByCapacity(
         },
         select: {
             id: true,
-            userId: true
+            userId: true,
+            capacity: true
         }
     });
 
@@ -216,10 +217,10 @@ export async function filterRidersByCapacity(
         return [];
     }
 
-    const profileToUserId = new Map(
-        riderProfiles.map((profile) => [profile.id, profile.userId])
+    const profileMap = new Map(
+        riderProfiles.map((profile) => [profile.id, profile])
     );
-    const userIds = Array.from(new Set(profileToUserId.values()));
+    const userIds = Array.from(new Set(riderProfiles.map((p) => p.userId)));
 
     const activeOrderCounts = await prisma.order.groupBy({
         by: ["riderId"],
@@ -243,24 +244,25 @@ export async function filterRidersByCapacity(
         }
     }
 
-    const maxActiveOrders = DISPATCH_CONFIG.RIDER_MAX_ACTIVE_ORDERS;
+    const defaultMaxActiveOrders = DISPATCH_CONFIG.RIDER_MAX_ACTIVE_ORDERS;
     const eligibleRiders: EligibleRider[] = [];
     let missingProfileCount = 0;
 
     for (const rider of riders) {
-        const userId = profileToUserId.get(rider.riderId);
-        if (!userId) {
+        const profile = profileMap.get(rider.riderId);
+        if (!profile) {
             missingProfileCount += 1;
             continue;
         }
 
-        const activeOrderCount = orderCountByUserId.get(userId) ?? 0;
+        const activeOrderCount = orderCountByUserId.get(profile.userId) ?? 0;
+        const maxActiveOrders = profile.capacity ?? defaultMaxActiveOrders;
         const availableCapacity = maxActiveOrders - activeOrderCount;
 
         if (availableCapacity > 0) {
             eligibleRiders.push({
                 ...rider,
-                userId,
+                userId: profile.userId,
                 activeOrderCount,
                 availableCapacity
             });
@@ -273,7 +275,7 @@ export async function filterRidersByCapacity(
             eligibleCount: eligibleRiders.length,
             fullCapacityCount: riders.length - missingProfileCount - eligibleRiders.length,
             missingProfileCount,
-            maxActiveOrders
+            defaultMaxActiveOrders
         },
         "Filtered riders by active delivery capacity"
     );

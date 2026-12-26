@@ -11,6 +11,7 @@ export interface RiderProfile {
     licenceNumber: string;
     vehicleModel: string;
     vehicleRegistration: string | null;
+    capacity: number;
     status: RiderStatus;
     createdAt: Date;
     updatedAt: Date;
