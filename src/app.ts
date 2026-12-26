@@ -79,6 +79,7 @@ app.use(cookieParser());
 app.use("/api/orders", compatOrderRoutes);
 app.use("/api/riders", compatRiderRoutes);
 app.use("/api/support", compatSupportRoutes);
+app.use("/api/dispatch", dispatchRoutes);
 if (env.ENABLE_EVAL_HOOKS) {
     app.use("/api/eval", evalRoutes);
 }

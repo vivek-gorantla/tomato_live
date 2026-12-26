@@ -42,7 +42,8 @@ function validateCoordinates(coordinates: Coordinates): void {
 }
 
 export async function findNearByRiders(
-    coordinates: Coordinates
+    coordinates: Coordinates,
+    radiusKm: number = DISPATCH_CONFIG.MAX_SEARCH_RADIUS_KM
 ): Promise<NearByRider[]> {
     validateCoordinates(coordinates);
 
@@ -55,7 +56,7 @@ export async function findNearByRiders(
             longitude,
             latitude,
             "BYRADIUS",
-            DISPATCH_CONFIG.MAX_SEARCH_RADIUS_KM,
+            radiusKm,
             "km",
             "WITHDIST",
             "ASC"
@@ -70,7 +71,7 @@ export async function findNearByRiders(
             {
                 latitude,
                 longitude,
-                radiusKm: DISPATCH_CONFIG.MAX_SEARCH_RADIUS_KM,
+                radiusKm,
                 nearbyCount: nearbyRiders.length
             },
             "Searched nearby riders in Redis"
