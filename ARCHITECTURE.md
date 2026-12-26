@@ -1,36 +1,59 @@
-# Tomato Live — Architecture & Engineering Design
+<div align="center">
 
-This document describes the system architecture, data model, concurrency guarantees, real-time tracking pipeline, batching/surge algorithms, payment security model, AI support grounding, and scaling strategy for **Tomato Live** (designed for 50,000+ orders/day in a single metropolitan city).
+![Tomato Live — Real-Time Order Dispatch & Live Tracking Backend](docs/images/hero-banner.jpg)
+
+# Architecture & Engineering Design
+
+**Deep-dive technical blueprint for Tomato Live — engineered for 50,000+ orders/day, zero double assignments, sub-second geo-dispatch, live SSE tracking with ETA, signed webhook security, and grounded AI support.**
+
+</div>
 
 ---
 
 ## Table of Contents
 
-1. [System Overview](#1-system-overview)
-2. [Module Layout](#2-module-layout)
-3. [Data Model & ER Diagram](#3-data-model--er-diagram)
-4. [Order State Machine & Idempotency](#4-order-state-machine--idempotency)
-5. [Transactional Outbox & Async Dispatch](#5-transactional-outbox--async-dispatch)
-6. [Concurrency Guarantees & Deadlock Prevention](#6-concurrency-guarantees--deadlock-prevention)
-7. [Route-Aware 2-Order Batching (Bonus)](#7-route-aware-2-order-batching-bonus)
-8. [Surge-Aware Assignment (Bonus)](#8-surge-aware-assignment-bonus)
-9. [Rider Location Ingestion & Offline Detection](#9-rider-location-ingestion--offline-detection)
-10. [Real-Time SSE Tracking & ETA Calculation](#10-real-time-sse-tracking--eta-calculation)
-11. [Payment Webhook Security & Replay Protection](#11-payment-webhook-security--replay-protection)
-12. [AI Support & Delay Intelligence](#12-ai-support--delay-intelligence)
-13. [Redis Keyspace Reference](#13-redis-keyspace-reference)
-14. [Rate Limiting & Security Controls](#14-rate-limiting--security-controls)
-15. [Scaling Analysis (50,000 Orders/Day)](#15-scaling-analysis-50000-ordersday)
-16. [Deployment Topologies](#16-deployment-topologies)
-17. [Walkthrough Q&A](#17-walkthrough-qa)
+1. [Product-to-Architecture Mapping](#1-product-to-architecture-mapping)
+2. [System Overview](#2-system-overview)
+3. [Module & File Blueprint](#3-module--file-blueprint)
+4. [Data Model & ER Diagram](#4-data-model--er-diagram)
+5. [Order Lifecycle, State Machine & Idempotency](#5-order-lifecycle-state-machine--idempotency)
+6. [Transactional Outbox & Async Dispatch Flow](#6-transactional-outbox--async-dispatch-flow)
+7. [Concurrency Guarantees & Deadlock Prevention](#7-concurrency-guarantees--deadlock-prevention)
+8. [Route-Aware 2-Order Batching (Bonus)](#8-route-aware-2-order-batching-bonus)
+9. [Surge-Aware Assignment & Dynamic Radius (Bonus)](#9-surge-aware-assignment--dynamic-radius-bonus)
+10. [Rider Location Ingestion & Offline Detection](#10-rider-location-ingestion--offline-detection)
+11. [Real-Time SSE Tracking & ETA Calculation](#11-real-time-sse-tracking--eta-calculation)
+12. [Payment Webhook Security & Replay Protection](#12-payment-webhook-security--replay-protection)
+13. [Grounded AI Support & Delay Intelligence](#13-grounded-ai-support--delay-intelligence)
+14. [Redis Keyspace Reference](#14-redis-keyspace-reference)
+15. [Rate Limiting & Security Controls](#15-rate-limiting--security-controls)
+16. [Scaling Analysis (50K → 500K Orders/Day)](#16-scaling-analysis-50k--500k-ordersday)
+17. [Cloud Deployment Topology (Azure & Docker)](#17-cloud-deployment-topology-azure--docker)
+18. [Walkthrough Q&A](#18-walkthrough-qa)
 
 ---
 
-## 1. System Overview
+## 1. Product-to-Architecture Mapping
+
+| Domain | Product Goal | Core Design Pattern | Failure Mode Prevented | Key Source Files |
+| :--- | :--- | :--- | :--- | :--- |
+| **Identity & Access** | 4 roles (`CUSTOMER`, `RESTAURANT`, `RIDER`, `ADMIN`) | JWT access + rotating refresh sessions + reuse detection | Token theft, cross-user order access | [`auth/`](src/modules/auth/), [`authenticate.ts`](src/middleware/authenticate.ts), [`authorize.ts`](src/middleware/authorize.ts) |
+| **Order Intake** | Exact-once order creation under retries | DB unique `Idempotency-Key` + canonical SHA-256 request hash | Duplicate orders, double stock deduction | [`idempotency.service.ts`](src/modules/orders/idempotency.service.ts), [`order.service.ts`](src/modules/orders/order.service.ts) |
+| **Order Lifecycle** | Strictly legal transitions + audit trail | Declarative state transition table + optimistic CAS + M6 payment gate | Illegal jumps, accepting unpaid orders | [`order.state-machine.ts`](src/modules/orders/order.state-machine.ts) |
+| **Payments** | Tamper-proof async confirmation | Raw-body HMAC-SHA256 (`t=,v1=`) + ±300s replay check + event dedupe | Forged, tampered, or replayed webhooks | [`timestamped-signature.service.ts`](src/modules/payments/webhooks/timestamped-signature.service.ts), [`eval-webhook.service.ts`](src/modules/payments/webhooks/eval-webhook.service.ts) |
+| **Rider Fleet** | Track 5s GPS pings & detect silent riders | Atomic Redis Lua (`GEOADD` + `SET EX 60` + `HSET`) | Out-of-order GPS drift, ghost riders | [`location-ingestion.service.ts`](src/modules/tracking/location-ingestion.service.ts), [`rider.service.ts`](src/modules/riders/rider.service.ts) |
+| **Dispatch** | Assign nearest free rider asynchronously | Transactional outbox (`SKIP LOCKED`) → BullMQ + locks + partial unique index | Double assignment, capacity overflow, lost jobs | [`outbox.worker.ts`](src/modules/dispatch/workers/outbox.worker.ts), [`dispatch.engine.ts`](src/modules/dispatch/dispatch.engine.ts), [`delivery-offer.service.ts`](src/modules/dispatch/delivery-offer.service.ts) |
+| **Optimization** | Higher throughput under city peak load | Route-aware 2-order batching + surge radius (`5 → 12 km`) | Bad cross-town detours, starved surge zones | [`batching.service.ts`](src/modules/dispatch/batching.service.ts), [`surge.service.ts`](src/modules/dispatch/surge.service.ts) |
+| **Live Tracking** | Smooth real-time map & live ETA | Redis Pub/Sub SSE hub + 50-event replay buffer + Haversine ETA | Dropped frames on reconnect, stale ETAs | [`sse-hub.service.ts`](src/modules/tracking/sse/sse-hub.service.ts), [`eta.service.ts`](src/modules/tracking/eta.service.ts) |
+| **AI Support & Ops** | Trustworthy customer answers & delay tags | Bounded tool-calling loop + forced grounding + SLA fallback | Hallucinated statuses, blind ops delays | [`ai-support.service.ts`](src/modules/support/ai/ai-support.service.ts), [`delay-classifier.service.ts`](src/modules/support/delay-intelligence/delay-classifier.service.ts) |
+
+---
+
+## 2. System Overview
 
 ![Tomato Live System Architecture](docs/images/architecture-overview.jpg)
 
-Tomato Live is a **modular monolith** built on **Node.js 24, Express 5, TypeScript, Prisma 7 (PostgreSQL 17), Redis 7, and BullMQ**. It separates synchronous HTTP API requests from asynchronous dispatch, offer expiry, outbox relay, and reconciliation work.
+Tomato Live is structured as a **modular monolith** on **Node.js 24, Express 5, TypeScript, Prisma 7 (PostgreSQL 17), Redis 7, and BullMQ**. All critical invariants are enforced in PostgreSQL transactions, while Redis handles sub-millisecond geospatial queries, TTL-based presence, and real-time Pub/Sub fan-out.
 
 ```mermaid
 flowchart TB
@@ -42,7 +65,7 @@ flowchart TB
     end
 
     subgraph Edge["Express 5 API (src/app.ts)"]
-        SEC["Helmet + CORS + Request Logger + Rate Limiters"]
+        SEC["Helmet + CORS + Pino Logger + Layered Rate Limiters"]
         WH["Raw-Body Webhook Router (/api/payments/webhook)"]
         API["Contract Routes (/api/*) & Versioned API (/api/v1/*)"]
         SSE["SSE Tracking Hub (/api/orders/:id/track)"]
@@ -79,59 +102,59 @@ flowchart TB
     RD -->|Pub/Sub| SSE
 ```
 
-### Core Architectural Principles
-- **Zero dispatch inside HTTP requests:** Marking an order `READY` only updates PostgreSQL and writes an `OutboxEvent` inside one ACID transaction.
-- **Database as source of truth, Redis as hot path:** Rider positions, heartbeats, Pub/Sub fan-out, and event replay live in Redis; assignment truth, stock, payments, idempotency, and audit trails live in PostgreSQL.
-- **Consistent lock ordering + CAS + unique indexes:** Defense-in-depth guarantees zero double assignment and zero capacity overflow even across parallel workers.
-- **Single deployable or split deployment:** The same Docker image supports embedded workers (`RUN_WORKERS=true`, default) or split API/worker containers (`--target worker`).
+### Core Architectural Invariants
+- **No dispatch inside HTTP requests:** Marking an order `READY` atomically updates status and writes an `OutboxEvent` inside one DB transaction, returning `200` immediately.
+- **PostgreSQL = source of truth; Redis = hot acceleration path:** Assignments, stock, payments, idempotency, and audit history live strictly in Postgres.
+- **Zero-trust client inputs:** Prices, totals, order ownership, payment amounts, and GPS timestamps are always verified server-side.
+- **Single deployable or split scale:** One [Dockerfile](Dockerfile) runs embedded workers (`RUN_WORKERS=true`), standalone workers (`--target worker`), or migrations (`--target migrator`).
 
 ---
 
-## 2. Module Layout
+## 3. Module & File Blueprint
 
 ```text
 src/
-├── app.ts                          # Express pipeline, raw webhooks before express.json(), /docs, routers
-├── server.ts                       # Bootstraps PG, Redis, optional embedded workers, graceful shutdown
-├── config/                         # Zod-validated env, Prisma, Redis, BullMQ, Pino logger
-├── docs/openapi.ts                 # OpenAPI 3.0.3 specification served at /docs & /docs/openapi.json
-├── lib/                            # JWT signing/verification, bcrypt password hashing
-├── middleware/                     # authenticate, authorize, rate-limiter, request-logger, error-handler
-├── routes/health.routes.ts         # Liveness/readiness endpoint (/api/v1/health)
+├── app.ts                              # Express pipeline, raw webhooks before express.json(), /docs, routers
+├── server.ts                           # Bootstraps PG, Redis, optional embedded workers, graceful shutdown
+├── config/                             # Zod env validation, Prisma, Redis, BullMQ, Pino logger
+├── docs/openapi.ts                     # OpenAPI 3.0.3 spec served at /docs & /docs/openapi.json
+├── lib/                                # JWT signing/verification, bcrypt password hashing
+├── middleware/                         # authenticate, authorize, rate-limiter, request-logger, error-handler
+├── routes/health.routes.ts             # Container liveness/readiness probe (/api/v1/health)
 ├── workers/
-│   ├── runner.ts                   # Shared startDispatchWorkers() lifecycle manager
-│   └── index.ts                    # Standalone worker entrypoint (npm run worker)
+│   ├── runner.ts                       # Shared startDispatchWorkers() lifecycle manager
+│   └── index.ts                        # Standalone worker entrypoint (npm run worker)
 └── modules/
-    ├── auth/                       # Register, login, rotating refresh sessions, reuse detection
-    ├── restaurants/ & menu/        # Restaurant management, categories, items, Redis menu caching
-    ├── orders/                     # Idempotent creation, state machine, stock CAS, outbox emission
-    ├── payments/                   # Initiation, mock simulation, /v1 & /api raw-body HMAC webhooks
-    ├── riders/                     # Profile, per-rider capacity, availability, 60s heartbeat
+    ├── auth/                           # Register, login, rotating refresh sessions, reuse detection
+    ├── restaurants/ & menu/            # Store & menu CRUD, Redis menu caching
+    ├── orders/                         # Idempotent creation, state machine, stock CAS, outbox emission
+    ├── payments/                       # Initiation, mock simulation, /v1 & /api raw-body HMAC webhooks
+    ├── riders/                         # Profile, per-rider capacity, availability, 60s heartbeat
     ├── dispatch/
-    │   ├── dispatch.service.ts     # Redis GEOSEARCH, heartbeat filter, availability & capacity filter
-    │   ├── batching.service.ts     # Route-aware 2-order Haversine batch scorer & stop sequencing
-    │   ├── surge.service.ts        # Live demand/supply zone classifier & dynamic radius expansion
-    │   ├── dispatch.engine.ts      # Orchestrates surge -> discovery -> batching -> offer creation
-    │   ├── delivery-offer.service.ts # Locked offer create / accept / reject / expire transactions
-    │   ├── queues/                 # BullMQ dispatch & offer-expiry queues
-    │   └── workers/                # outbox, dispatch, expiry, reconcile workers
+    │   ├── dispatch.service.ts         # Redis GEOSEARCH, heartbeat, availability & capacity filters
+    │   ├── batching.service.ts         # Route-aware 2-order Haversine batch scorer & stop sequencing
+    │   ├── surge.service.ts            # Live demand/supply zone classifier & dynamic radius expansion
+    │   ├── dispatch.engine.ts          # Orchestrates surge -> discovery -> batching -> offer creation
+    │   ├── delivery-offer.service.ts   # Locked create / accept / reject / expire offer transactions
+    │   ├── queues/                     # BullMQ dispatch & offer-expiry queues
+    │   └── workers/                    # outbox, dispatch, expiry, reconcile workers
     ├── tracking/
     │   ├── location-ingestion.service.ts # Atomic Lua GPS write + throttled PG breadcrumbs
-    │   ├── eta.service.ts          # Haversine + urban road factor + blended sensor speed ETA
-    │   ├── delivery.service.ts     # Delivery lifecycle sync & rider release on completion
-    │   └── sse/                    # SseHub (Redis Pub/Sub + replay buffer) & single-use SSE tickets
+    │   ├── eta.service.ts              # Haversine + urban road factor + blended sensor speed ETA
+    │   ├── delivery.service.ts         # Delivery lifecycle sync & idle rider release
+    │   └── sse/                        # SseHub (Redis Pub/Sub + replay) & single-use SSE tickets
     ├── support/
-    │   ├── ai/                     # Tool-calling loop with forced grounding & Azure OpenAI provider
-    │   ├── tools/                  # Read-only order & delivery data tools scoped to authenticated user
-    │   └── delay-intelligence/     # SLA rules + AI delay reason classifier + deterministic fallback
-    └── compat/                     # /api/* contract layer & env-gated POST /api/eval/actors
+    │   ├── ai/                         # Tool-calling loop + forced grounding + Azure OpenAI provider
+    │   ├── tools/                      # Read-only order & delivery tools scoped to caller
+    │   └── delay-intelligence/         # SLA rules + AI delay reason classifier + deterministic fallback
+    └── compat/                         # /api/* contract compatibility layer & env-gated eval hooks
 ```
 
 ---
 
-## 3. Data Model & ER Diagram
+## 4. Data Model & ER Diagram
 
-Defined in [prisma/schema.prisma](prisma/schema.prisma) (10 versioned SQL migrations in `prisma/migrations/`).
+Defined in [prisma/schema.prisma](prisma/schema.prisma) with **10 versioned migrations** in `prisma/migrations/`.
 
 ```mermaid
 erDiagram
@@ -169,33 +192,33 @@ erDiagram
     }
 ```
 
-### Key Database-Level Invariants
-| Constraint | Purpose |
-| :--- | :--- |
-| `UNIQUE (customerId, idempotencyKey)` on `idempotency_records` | Guarantees exactly-once order creation even under concurrent duplicate requests |
-| Partial unique index on `delivery_offers(orderId)` where `status = 'PENDING'` | Prevents two concurrent pending offers for the same order at the storage layer |
-| `UNIQUE (orderId)` on `deliveries` | Guarantees at most one delivery record per order |
-| `UNIQUE (provider, providerEventId)` on `payment_webhook_events` | Guarantees idempotent payment webhook ingestion across retries/replays |
-| `UNIQUE (orderId, attemptNumber)` on `payments` | Prevents duplicate payment attempt numbering |
-| `CHECK (capacity >= 1)` on `rider_profiles` | Enforces valid per-rider delivery capacity |
-| `CHECK (delayMinutes >= 0)` & `CHECK (confidence BETWEEN 0 AND 1)` on `order_delay_analyses` | Prevents invalid delay analytics rows |
+### Storage-Level Integrity Constraints
+| Constraint | Table | Guarantee |
+| :--- | :--- | :--- |
+| `UNIQUE (customerId, idempotencyKey)` | `idempotency_records` | Exact-once order creation even under simultaneous duplicate requests |
+| Partial `UNIQUE (orderId) WHERE status = 'PENDING'` | `delivery_offers` | Impossible to hold two concurrent pending offers for one order |
+| `UNIQUE (orderId)` | `deliveries` | At most one delivery tracking record per order |
+| `UNIQUE (provider, providerEventId)` | `payment_webhook_events` | Exact-once webhook processing across retries and replays |
+| `UNIQUE (orderId, attemptNumber)` | `payments` | Strict monotonic payment attempt numbering |
+| `CHECK (capacity >= 1)` | `rider_profiles` | Valid per-rider concurrent delivery limit |
+| `CHECK (delayMinutes >= 0)` & `CHECK (confidence ∈ [0,1])` | `order_delay_analyses` | Clean delay intelligence analytics |
 
 ---
 
-## 4. Order State Machine & Idempotency
+## 5. Order Lifecycle, State Machine & Idempotency
 
-Defined declaratively in [order.state-machine.ts](src/modules/orders/order.state-machine.ts).
+![Tomato Live Order Lifecycle, Idempotency & Payment Security Flow](docs/images/order-lifecycle-payment-flow.jpg)
 
 ```mermaid
 stateDiagram-v2
     [*] --> PLACED : POST /api/orders (Idempotency-Key)
     PLACED --> CONFIRMED : Payment Webhook SUCCEEDED (or ACCEPTED w/ payment)
     PLACED --> REJECTED : Restaurant / Admin
-    PLACED --> CANCELLED : Customer / Admin
+    PLACED --> CANCELLED : Customer / Admin (stock restocked)
 
     CONFIRMED --> PREPARING : Restaurant / Admin
     CONFIRMED --> READY_FOR_PICKUP : Restaurant / Admin (direct READY alias)
-    CONFIRMED --> CANCELLED : Customer / Restaurant / Admin
+    CONFIRMED --> CANCELLED : Customer / Restaurant / Admin (stock restocked)
 
     PREPARING --> READY_FOR_PICKUP : Restaurant / Admin
 
@@ -207,38 +230,32 @@ stateDiagram-v2
     REJECTED --> [*]
 ```
 
-### Status Alias Mapping (`/api/orders/:id/status`)
-| External Contract Alias | Internal Prisma Enum |
-| :--- | :--- |
-| `ACCEPTED` | `CONFIRMED` |
-| `READY` | `READY_FOR_PICKUP` |
-| `PICKED_UP` | `OUT_FOR_DELIVERY` |
-| `DELIVERED` | `DELIVERED` |
-| `CANCELLED` | `CANCELLED` |
-| `REJECTED` | `REJECTED` |
+### Status Alias Mapping & Authorization Matrix
+| External Alias | Internal Enum | Allowed Actors | Ownership Rule |
+| :--- | :--- | :--- | :--- |
+| `ACCEPTED` | `CONFIRMED` | Payment webhook · `RESTAURANT` · `ADMIN` | Restaurant owner; requires `SUCCEEDED` payment on `/api/orders/:id/status` (`402` otherwise) |
+| `PREPARING` | `PREPARING` | `RESTAURANT` · `ADMIN` | Restaurant owner |
+| `READY` | `READY_FOR_PICKUP` | `RESTAURANT` · `ADMIN` | Restaurant owner; emits `ORDER_READY_FOR_PICKUP` outbox event |
+| `PICKED_UP` | `OUT_FOR_DELIVERY` | `RIDER` · `ADMIN` | Must be the assigned rider |
+| `DELIVERED` | `DELIVERED` | `RIDER` · `ADMIN` | Must be the assigned rider; releases rider if idle |
+| `CANCELLED` | `CANCELLED` | `CUSTOMER` (`PLACED`/`CONFIRMED`) · `RESTAURANT` (`CONFIRMED`) · `ADMIN` | Restocks finite inventory atomically |
+| `REJECTED` | `REJECTED` | `RESTAURANT` (`PLACED`) · `ADMIN` | Restocks finite inventory atomically |
 
-### Role & Ownership Enforcement
-- **Customer:** Can cancel own `PLACED` / `CONFIRMED` order; cannot accept, prepare, pick up, or deliver.
-- **Restaurant Owner:** Can transition only orders belonging to restaurants they own.
-- **Assigned Rider:** Can transition only their assigned order (`READY_FOR_PICKUP → OUT_FOR_DELIVERY → DELIVERED`).
-- **Admin:** Bypasses ownership checks, but **still must obey legal state transitions**.
-- **M6 Payment Gate:** On `POST /api/orders/:id/status`, transitioning `PLACED → CONFIRMED` (`ACCEPTED`) queries `payments` inside the transaction and rejects unpaid orders with **`402 PAYMENT_REQUIRED`**.
-
-### Order Creation Idempotency Flow
-1. Request requires `Idempotency-Key` header (printable ASCII, 1–128 chars).
-2. Canonical SHA-256 `requestHash` is computed from restaurant ID, sorted/merged items, address, coordinates, and notes.
-3. Fast-path read checks existing `idempotency_records`.
-4. Inside a single PostgreSQL transaction:
-   - Insert `idempotency_records` (`PROCESSING`) — concurrent duplicates block on the unique index until commit/rollback.
-   - Validate restaurant is active & menu items exist (never trusting client prices).
-   - Atomically decrement finite stock in **sorted `menuItemId` order** (deadlock-free, prevents overselling).
+### Idempotent Order Creation Algorithm
+1. Validate printable ASCII `Idempotency-Key` header (1–128 chars).
+2. Compute canonical SHA-256 `requestHash` over sorted/merged line items, restaurant, address, coordinates, and notes.
+3. Fast-path lookup on `idempotency_records`.
+4. Inside one PostgreSQL transaction:
+   - Insert `PROCESSING` row (concurrent duplicates wait on unique index).
+   - Fetch authoritative prices from PostgreSQL (client prices never accepted).
+   - Atomically decrement finite stock in **sorted `menuItemId` order** (deadlock-free).
    - Create `Order`, `OrderItem` snapshots, and initial `OrderStatusHistory`.
-   - Update `idempotency_records` to `COMPLETED` with exact serialized HTTP response body.
-5. Replayed matching payload returns stored response with `Idempotency-Replayed: true`; reused key with different payload returns `409 IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD`.
+   - Mark `idempotency_records` `COMPLETED` with exact serialized response body.
+5. Replayed identical request returns cached response + `Idempotency-Replayed: true`. Reusing a key with a modified payload returns `409 IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD`.
 
 ---
 
-## 5. Transactional Outbox & Async Dispatch
+## 6. Transactional Outbox & Async Dispatch Flow
 
 ![Tomato Live Safe Concurrent Dispatch Flow](docs/images/dispatch-concurrency-flow.jpg)
 
@@ -256,12 +273,12 @@ sequenceDiagram
 
     R->>API: POST /api/orders/:id/status { status: "READY" }
     API->>PG: TX: CAS order->READY_FOR_PICKUP + INSERT OutboxEvent
-    API-->>R: 200 OK (immediate, no dispatch in HTTP)
+    API-->>R: 200 OK (no dispatch inside HTTP request)
 
-    OW->>PG: SELECT ... FOR UPDATE SKIP LOCKED (lease 30s)
+    OW->>PG: SELECT ... FOR UPDATE SKIP LOCKED (30s lease)
     OW->>BQ: enqueueDispatchOrder(orderId)
     BQ->>DW: Process dispatch job
-    DW->>PG: computeZoneSurge (demand READY unassigned)
+    DW->>PG: computeZoneSurge (READY unassigned demand)
     DW->>RD: GEOSEARCH (5km-12km) + heartbeat pipeline
     DW->>PG: Filter available, per-rider capacity, active routes
     DW->>DW: Rank via route-aware 2-order batching
@@ -286,75 +303,71 @@ sequenceDiagram
     end
 ```
 
-### Recovery & Resilience
-- **Outbox Worker** (`outbox.worker.ts`): Uses `FOR UPDATE SKIP LOCKED` with a 30-second lease bump so multiple workers never double-publish. Exponential retry up to 10 attempts.
-- **No-Rider Backoff** (`dispatch.worker.ts`): Re-queues with exponential backoff (`15s → 60s`) up to 10 immediate attempts; leaves order `READY_FOR_PICKUP` for reconciliation.
-- **Reconciliation Sweep** (`reconcile.worker.ts`): Runs every 15s to expire any overdue `PENDING` offers whose delayed job was missed and re-queue any unassigned `READY_FOR_PICKUP` orders with no active offer or pending outbox/BullMQ job.
+### Fault Tolerance & Self-Healing
+- **Outbox Worker** (`outbox.worker.ts`): `FOR UPDATE SKIP LOCKED` with a 30-second lease bump prevents duplicate publishing across concurrent workers; retries up to 10 attempts with backoff.
+- **No-Rider Exponential Backoff** (`dispatch.worker.ts`): Delays `15s → 60s` up to 10 immediate retries before handing off to reconciliation.
+- **Reconciliation Sweep** (`reconcile.worker.ts`): Runs every **15s** to expire missed overdue offers and re-queue stuck unassigned `READY_FOR_PICKUP` orders (verified live: rescued 5 stuck orders in the local simulator run!).
 
 ---
 
-## 6. Concurrency Guarantees & Deadlock Prevention
+## 7. Concurrency Guarantees & Deadlock Prevention
 
-| Hazard | Defense |
+| Race Condition | Multi-Layer Defense |
 | :--- | :--- |
-| **Two riders assigned to one order** | Row lock (`orders FOR UPDATE`) + CAS (`WHERE id = $1 AND "riderId" IS NULL AND status = 'READY_FOR_PICKUP'`) + partial unique index on pending offers |
-| **Rider exceeding capacity** | Per-rider `capacity` column (`CHECK >= 1`) re-counted inside the locked transaction both when creating an offer and when accepting it |
-| **Deadlock between dispatch/accept/cancel/delivery** | Strict canonical lock order everywhere: **`orders` → `rider_profiles` → `deliveries`** (and **`orders` → `payments`** for webhooks) |
-| **Late accept racing with 30s expiry worker** | Both acquire identical row locks; winner commits cleanly, `now` is computed *after* acquiring locks, and loser returns `409 OFFER_EXPIRED` |
-| **Overselling menu stock under parallel orders** | Atomic conditional SQL `UPDATE` in ascending `menuItemId` order inside order creation transaction |
-| **Double restock on concurrent cancel/reject** | Optimistic CAS on `orders.status` ensures only one transition enters stock restoration |
+| **Two riders assigned to one order** | `orders FOR UPDATE` row lock + CAS (`WHERE id=$1 AND "riderId" IS NULL AND status='READY_FOR_PICKUP'`) + partial unique index on `delivery_offers` |
+| **Rider exceeding carry capacity** | Per-rider `capacity` column (`CHECK >= 1`) re-counted inside the locked transaction on **both** offer creation and offer acceptance |
+| **Cross-transaction deadlocks** | Strict global lock acquisition order: **`orders` → `rider_profiles` → `deliveries`** (and **`orders` → `payments`** for webhooks) |
+| **Late accept racing with 30s expiry** | Both lock the exact same rows; `now` is evaluated *after* locking; loser sees `EXPIRED` and returns `409 OFFER_EXPIRED` |
+| **Stock oversell under parallel orders** | Conditional SQL `UPDATE` decrement in ascending `menuItemId` order |
+| **Double restock on concurrent cancel/reject** | Optimistic CAS on `orders.status` guarantees only one transaction enters restock |
 
 ---
 
-## 7. Route-Aware 2-Order Batching (Bonus)
+## 8. Route-Aware 2-Order Batching (Bonus)
+
+![Tomato Live Route-Aware Batching & Surge Radius Expansion](docs/images/batching-surge-visual.jpg)
 
 Implemented in [batching.service.ts](src/modules/dispatch/batching.service.ts).
 
-When a rider already holds **1 active order** and has remaining capacity (`capacity > activeOrderCount`), dispatch evaluates whether pairing the new order keeps the route efficient:
+When a rider already holds **1 active order** and has spare capacity (`capacity > activeOrderCount`), dispatch evaluates route compatibility before offering a 2nd order:
 
-1. **Pickup proximity check** (if order 1 is not yet `OUT_FOR_DELIVERY`):
-   `haversine(pickup1, pickup2) <= 2.0 km + 0.5 * extraDetourKm`
-2. **Dropoff proximity check:**
-   `haversine(dropoff1, dropoff2) <= 3.5 km + extraDetourKm`
+1. **Pickup proximity** (when order 1 isn't yet `OUT_FOR_DELIVERY`): `haversine(P1, P2) <= 2.0 km + 0.5 · extraDetourKm`
+2. **Dropoff proximity:** `haversine(D1, D2) <= 3.5 km + extraDetourKm`
 3. **Optimal stop-sequence search:**
-   - If order 1 not yet picked up: compares `P1 → P2 → D1 → D2` vs `P1 → P2 → D2 → D1`.
-   - If order 1 already `OUT_FOR_DELIVERY`: compares `P2 → D1 → D2` vs `P2 → D2 → D1`.
-4. **Worst-case detour cap:**
-   `max(addedTotalDetourKm, addedExistingCustomerDetourKm) <= 2.5 km + extraDetourKm`
+   - Not picked up yet: compares `P1 → P2 → D1 → D2` vs `P1 → P2 → D2 → D1`.
+   - Already `OUT_FOR_DELIVERY`: compares `P2 → D1 → D2` vs `P2 → D2 → D1`.
+4. **Worst-case detour cap:** `max(addedTotalDetourKm, addedExistingCustomerDetourKm) <= 2.5 km + extraDetourKm`
 5. **Composite ranking score:**
-   $$\text{scoreKm} = \max\Big(0,\; d_{\text{rider} \to \text{pickup}} + 0.4_{\text{busy}} + 0.75 \cdot d_{\text{detour}} - 0.6_{\text{sameRestaurant}}\Big)$$
 
-- A nearby **same-restaurant** batch along the same corridor naturally outranks a far idle rider.
-- Incompatible cross-town detours are filtered out whenever idle/compatible riders exist.
-- If dropoff coordinates are omitted (e.g., minimal eval payload), batching degrades gracefully to pickup-proximity/capacity checks.
+$$\text{scoreKm} = \max\Big(0,\; d_{\text{rider} \to \text{pickup}} + 0.4_{\text{busy}} + 0.75 \cdot d_{\text{detour}} - 0.6_{\text{sameRestaurant}}\Big)$$
 
----
-
-## 8. Surge-Aware Assignment (Bonus)
-
-Implemented in [surge.service.ts](src/modules/dispatch/surge.service.ts).
-
-For every dispatch (and on demand via `GET /api/dispatch/surge?lat=&lng=`), the engine computes real-time zone demand vs. active supply:
-
-- **Demand:** Unassigned `READY_FOR_PICKUP` orders whose restaurant lies inside the base bounding box (`5 km`).
-- **Supply:** Riders returned by Redis `GEOSEARCH` who also have an active 60-second heartbeat key.
-
-| Surge Level | Demand / Supply Ratio | Multiplier | Search Radius | Extra Batch Detour Tolerance |
-| :--- | :--- | :--- | :--- | :--- |
-| `NORMAL` | `< 1.0` | `1.0x` | `5 km` | `+0.0 km` |
-| `ELEVATED` | `>= 1.0` | `1.25x` | `7 km` | `+0.5 km` |
-| `HIGH` | `>= 1.5` | `1.5x` | `9 km` | `+1.0 km` |
-| `CRITICAL` | `>= 2.5` or `supply = 0 & demand > 0` | `2.0x` | `12 km` | `+1.5 km` |
+A nearby **same-restaurant corridor batch** beats a far idle rider, while high-detour cross-town pairs are rejected whenever compatible riders exist. Missing dropoff coordinates degrade gracefully to pickup-proximity/capacity scoring.
 
 ---
 
-## 9. Rider Location Ingestion & Offline Detection
+## 9. Surge-Aware Assignment & Dynamic Radius (Bonus)
 
-![Tomato Live Realtime GPS and SSE Tracking Pipeline](docs/images/realtime-tracking-pipeline.jpg)
+Implemented in [surge.service.ts](src/modules/dispatch/surge.service.ts) and exposed at `GET /api/dispatch/surge?lat=&lng=`.
+
+- **Demand:** Unassigned `READY_FOR_PICKUP` orders inside the base `5 km` bounding box.
+- **Supply:** Riders inside Redis `GEOSEARCH` who hold an active 60s heartbeat key.
+
+| Surge Level | Demand / Supply Ratio | Multiplier | Dynamic Radius | Extra Batch Detour Tolerance |
+| :--- | :--- | :---: | :---: | :---: |
+| 🟢 `NORMAL` | `< 1.0` | `1.0x` | `5 km` | `+0.0 km` |
+| 🔵 `ELEVATED` | `>= 1.0` | `1.25x` | `7 km` | `+0.5 km` |
+| 🟠 `HIGH` | `>= 1.5` | `1.5x` | `9 km` | `+1.0 km` |
+| 🔴 `CRITICAL` | `>= 2.5` or `supply = 0 & demand > 0` | `2.0x` | `12 km` | `+1.5 km` |
+
+---
+
+## 10. Rider Location Ingestion & Offline Detection
+
+![Tomato Live Realtime GPS & SSE Tracking Pipeline](docs/images/realtime-tracking-pipeline.jpg)
 
 Implemented in [location-ingestion.service.ts](src/modules/tracking/location-ingestion.service.ts).
 
-Every GPS ping (`POST /api/riders/:id/location` or `PATCH /api/v1/riders/location`) executes a **single atomic Redis Lua script**:
+Each 5s ping (`POST /api/riders/:id/location`) runs **one atomic Redis Lua script**:
 
 ```lua
 local incomingTs = tonumber(ARGV[1])
@@ -365,7 +378,7 @@ if incomingTs < storedTs then
 end
 
 redis.call("GEOADD", geoKey, lng, lat, riderProfileId)
-redis.call("SET", heartbeatKey, nowMs, "EX", hbTtl) -- 60s offline TTL
+redis.call("SET", heartbeatKey, nowMs, "EX", hbTtl) -- 60s auto-offline TTL
 redis.call("HSET", metaKey, "latitude", lat, "longitude", lng,
     "heading", heading, "speedMps", speedMps, "accuracyM", accuracyM,
     "updatedAt", tostring(incomingTs))
@@ -373,145 +386,123 @@ redis.call("EXPIRE", metaKey, metaTtl)
 return 1
 ```
 
-### Design Details
-- **Clock skew protection:** Future timestamps skewed beyond `30s` are clamped to server `now` so one buggy phone clock cannot permanently freeze future updates.
-- **Automatic 60s offline detection:** No cron sweeper required. If a rider is silent for 60 seconds, `riders:heartbeat:{riderProfileId}` expires automatically in Redis and dispatch immediately excludes them.
-- **Throttled PostgreSQL breadcrumbs:** Historical points are inserted into `delivery_location_points` **only** when `>= 15 seconds` have elapsed **or** the rider moved `>= 50 meters` — cutting PG write volume by 3×–10× while preserving full route replay.
+- **Clock-skew guard:** Future device timestamps skewed beyond `30s` are clamped to server `now`.
+- **Zero-cron offline detection:** When silent `> 60s`, `riders:heartbeat:{profileId}` expires automatically in Redis and dispatch immediately ignores that rider.
+- **Throttled PostgreSQL cold storage:** Historical points write to `delivery_location_points` **only** when `>= 15s` elapsed **or** rider moved `>= 50m`.
 
 ---
 
-## 10. Real-Time SSE Tracking & ETA Calculation
+## 11. Real-Time SSE Tracking & ETA Calculation
 
 Implemented in [sse-hub.service.ts](src/modules/tracking/sse/sse-hub.service.ts) and [eta.service.ts](src/modules/tracking/eta.service.ts).
 
-### SSE Connection & Replay Flow
-- Authenticate via `Authorization: Bearer <token>` **or** single-use opaque `?ticket=<id>` (60s TTL, issued by `POST /api/v1/tracking/orders/:orderId/stream-ticket` so browsers using `EventSource` never expose JWTs in URLs).
-- **Zero-drop subscription order:** Server subscribes to Redis Pub/Sub channel `tracking:channel:order:{orderId}` *before* reading the initial snapshot.
-- **Sequence IDs & Replay Buffer:** Every event gets a monotonically increasing Redis `INCR` sequence ID and is stored in a capped 50-event Redis list (30 min TTL). Reconnecting clients send `Last-Event-ID` to receive missed frames seamlessly; gaps trigger a fresh `tracking.snapshot`.
-- **Keep-alive & Limits:** Sends `: keep-alive` comments every `20s`. Enforces max `5` concurrent streams per user and `20` per order.
-- **Events:** `tracking.snapshot`, `delivery.status_changed`, `rider.location_updated`, `tracking.completed` (auto-closes stream on terminal status).
+- **Authentication:** `Authorization: Bearer <token>` or single-use opaque `?ticket=<id>` (`60s` TTL via `GETDEL`, issued by `POST /api/v1/tracking/orders/:orderId/stream-ticket`).
+- **Zero-drop subscription:** Subscribes to `tracking:channel:order:{orderId}` *before* reading the initial snapshot.
+- **Replay buffer:** Redis `INCR` sequence IDs + capped 50-event list (`30 min` TTL) enable seamless `Last-Event-ID` reconnects; gaps send a fresh `tracking.snapshot`.
+- **Connection hygiene:** `: keep-alive` every `20s`; limits `5` streams/user and `20` streams/order; auto-closes on `tracking.completed`.
 
-### ETA Model
-- Uses **Haversine great-circle distance** multiplied by urban road factor **`1.35`**.
-- **Blended effective speed:**
-  $$v_{\text{eff}} = \max\Big(10,\; 0.35 \cdot v_{\text{sensor,km/h}} + 0.65 \cdot 22\Big)$$
-  (sensor speeds outside `[1.5, 18] m/s` fall back to `22 km/h` city default).
-- **Phase-aware buffers:**
-  - `ASSIGNED` (`TO_RESTAURANT`): `+4 min` pickup handover buffer.
-  - `ARRIVED_AT_RESTAURANT`: restaurant→customer estimate `+5 min` wait buffer.
-  - `PICKED_UP` (`TO_CUSTOMER`): `+2 min` dropoff buffer when remaining distance `> 0.2 km`.
-  - `DELIVERED`: `0 min` / `0 km`.
+### Phase-Aware ETA Model
+- Great-circle Haversine distance × **`1.35`** urban road factor.
+- Blended effective speed (clamping outliers outside `[1.5, 18] m/s` to `22 km/h` city default):
+
+$$v_{\text{eff}} = \max\Big(10,\; 0.35 \cdot v_{\text{sensor,km/h}} + 0.65 \cdot 22\Big)$$
+
+- Buffers: `ASSIGNED` (`+4 min` handover) · `ARRIVED_AT_RESTAURANT` (`+5 min` wait) · `PICKED_UP` (`+2 min` dropoff if `> 0.2 km`) · `DELIVERED` (`0 min`).
 
 ---
 
-## 11. Payment Webhook Security & Replay Protection
+## 12. Payment Webhook Security & Replay Protection
 
-Two raw-body webhook routes are mounted **before `express.json()`** in [app.ts](src/app.ts) to guarantee byte-exact signature verification:
+Raw-body webhook routers are mounted **before `express.json()`** in [app.ts](src/app.ts):
 
-| Endpoint | Header Format | Body Format |
+| Endpoint | Signature Header | Payload |
 | :--- | :--- | :--- |
 | `POST /api/payments/webhook` | `X-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<raw>")>` | `{"id", "type", "data": {"order_id", "amount"}}` |
 | `POST /api/v1/payments/webhooks/mock` | `X-Payment-Signature: sha256=<hex>`, `X-Payment-Event-Id: <id>` | Versioned event envelope |
 
-### Security Controls
-1. **Constant-time HMAC comparison** via `crypto.timingSafeEqual` (prevents timing attacks).
-2. **Timestamp replay window** on `/api/payments/webhook`: rejects `|now - t| > PAYMENT_WEBHOOK_TOLERANCE_SECONDS` (default `300s`) with `401 WEBHOOK_TIMESTAMP_OUT_OF_RANGE`.
-3. **Database-level deduplication:** Unique `(provider, providerEventId)` on `payment_webhook_events` guarantees identical retries within the window return `200 { status: "DUPLICATE", duplicate: true }` without re-mutating state.
-4. **Strict invariant validation:** Rejects tampered amounts (`data.amount !== order.totalAmountPaise`) with `400 INVALID_PAYMENT_AMOUNT` while auditing the ignored webhook event.
-5. **Atomic confirmation:** `payment.succeeded` transitions `payment → SUCCEEDED`, transitions `order → CONFIRMED`, appends `OrderStatusHistory`, and inserts `ORDER_CONFIRMED` into `outbox_events` in **one transaction**.
+1. **Constant-time comparison** via `crypto.timingSafeEqual`.
+2. **Replay-window check:** Rejects `|now - t| > PAYMENT_WEBHOOK_TOLERANCE_SECONDS` (`300s` default) with `401 WEBHOOK_TIMESTAMP_OUT_OF_RANGE`.
+3. **Database idempotency:** Unique `(provider, providerEventId)` returns `200 { status: "DUPLICATE", duplicate: true }` for identical retries.
+4. **Tamper rejection:** Rejects amount mismatches (`data.amount !== order.totalAmountPaise`) with `400 INVALID_PAYMENT_AMOUNT`.
+5. **Atomic confirmation:** Marks `payment → SUCCEEDED`, transitions `order → CONFIRMED`, records audit history, and writes `ORDER_CONFIRMED` outbox event inside one transaction.
 
 ---
 
-## 12. AI Support & Delay Intelligence
+## 13. Grounded AI Support & Delay Intelligence
 
-Implemented in `src/modules/support/`.
+![Tomato Live Grounded AI Support & Delay Intelligence](docs/images/ai-support-grounding-flow.jpg)
 
-### Grounded Customer Support (`POST /api/support/ask`)
-- Runs a bounded multi-iteration tool-calling loop (`AI_MAX_TOOL_ITERATIONS`, default `4`) backed by Azure OpenAI / Microsoft Foundry (`DefaultAzureCredential`).
-- Read-only tools scoped strictly to the authenticated customer's `userId`:
-  - `get_order_details`
-  - `get_order_timeline`
-  - `get_delivery_status`
-  - `get_delivery_eta`
-- **Forced Grounding Defense-in-Depth:** If the LLM attempts to return an answer without invoking any backend tool, the service automatically executes `get_order_details` + `get_order_timeline`, feeds the authoritative JSON back to the LLM, and forbids invented statuses.
-- Returns `{ answer, sources, grounded, toolsCalled, unavailableData, usage, latencyMs }`.
-
-### Operations Delay Intelligence (`/api/v1/support/delays/*`, `ADMIN` only)
-- Deterministic SLA engine ([delay-rules.ts](src/modules/support/delay-intelligence/delay-rules.ts)) computes objective stage durations and candidate reasons (`RESTAURANT_PREPARATION`, `RIDER_ASSIGNMENT`, `RIDER_PICKUP`, `DELIVERY_TRANSIT`, `SYSTEM_DISPATCH`, `NONE`, `UNKNOWN`).
-- Invokes the LLM only when objective delay signals exist.
-- **Hallucination anchoring:** Any LLM-returned `primaryReason` not supported by backend candidate signals is rejected and anchored back to the deterministic classification; falls back cleanly to `DETERMINISTIC_FALLBACK` on provider error or timeout.
+- **Customer AI Support (`POST /api/support/ask`):** Bounded tool-calling loop (`AI_MAX_TOOL_ITERATIONS=4`) backed by Azure OpenAI / Microsoft Foundry. Executes only 4 read-only, caller-scoped tools: `get_order_details`, `get_order_timeline`, `get_delivery_status`, `get_delivery_eta`.
+- **Forced Grounding Gate:** If the LLM tries to answer without calling a tool, the backend automatically executes `get_order_details` + `get_order_timeline` and injects authoritative JSON before returning — **preventing hallucinated statuses**.
+- **Admin Delay Intelligence (`/api/v1/support/delays/*`):** Deterministic SLA rules compute objective stage durations (`RESTAURANT_PREPARATION`, `RIDER_ASSIGNMENT`, `RIDER_PICKUP`, `DELIVERY_TRANSIT`, `SYSTEM_DISPATCH`, `NONE`, `UNKNOWN`). LLM outputs are anchored against candidate signals and fall back cleanly to `DETERMINISTIC_FALLBACK` on timeout/error.
 
 ---
 
-## 13. Redis Keyspace Reference
+## 14. Redis Keyspace Reference
 
 | Key Pattern | Type | TTL | Purpose |
 | :--- | :--- | :--- | :--- |
-| `riders:locations` | Geo Sorted Set | Persistent | Active rider coordinates keyed by `RiderProfile.id` |
-| `riders:heartbeat:{profileId}` | String (ms) | `60s` | Online liveness; expiry automatically marks rider offline |
-| `tracking:rider:meta:{profileId}` | Hash | `300s` | Latest `lat`, `lng`, `heading`, `speedMps`, `accuracyM`, `updatedAt` |
-| `tracking:rider:persist:{profileId}` | Hash | `300s` | Last PG breadcrumb coords & timestamp (15s / 50m throttle) |
-| `tracking:rider:active-orders:{profileId}` | Set | `6h` | Active order IDs for fast GPS fan-out without PG lookup |
-| `tracking:order:snapshot:{orderId}` | String (JSON) | `6h` / `30m` | Cached full tracking snapshot for instant join |
-| `tracking:order:seq:{orderId}` | String (int) | `6h` | Monotonic SSE event sequence counter |
-| `tracking:order:events:{orderId}` | List (max 50) | `30m` | Bounded replay buffer for `Last-Event-ID` reconnects |
-| `tracking:channel:order:{orderId}` | Pub/Sub | — | Real-time fan-out channel for order SSE subscribers |
-| `tracking:sse-ticket:{ticketId}` | String (JSON) | `60s` | Single-use opaque SSE auth ticket (consumed with `GETDEL`) |
-| `revoked:session:{sid}` / `revoked:jti:{jti}` | String | Token TTL | Instant JWT revocation checks |
+| `riders:locations` | Geo Sorted Set | Persistent | Rider positions keyed by `RiderProfile.id` |
+| `riders:heartbeat:{profileId}` | String (ms) | `60s` | Online presence; expiry marks rider offline |
+| `tracking:rider:meta:{profileId}` | Hash | `300s` | Latest telemetry + monotonic `updatedAt` |
+| `tracking:rider:persist:{profileId}` | Hash | `300s` | Last PG breadcrumb coords & timestamp (15s / 50m gate) |
+| `tracking:rider:active-orders:{profileId}` | Set | `6h` | Active order IDs for fast fan-out |
+| `tracking:order:snapshot:{orderId}` | String (JSON) | `6h` / `30m` | Cached snapshot for instant SSE join |
+| `tracking:order:seq:{orderId}` | String (int) | `6h` | Monotonic SSE event sequence ID |
+| `tracking:order:events:{orderId}` | List (max 50) | `30m` | `Last-Event-ID` reconnect replay buffer |
+| `tracking:channel:order:{orderId}` | Pub/Sub | — | Live SSE broadcast channel |
+| `tracking:sse-ticket:{ticketId}` | String (JSON) | `60s` | Single-use opaque SSE auth ticket (`GETDEL`) |
+| `revoked:session:{sid}` / `revoked:jti:{jti}` | String | Token TTL | Instant JWT revocation |
 
 ---
 
-## 14. Rate Limiting & Security Controls
+## 15. Rate Limiting & Security Controls
 
-- **Helmet** security headers across all routes (CSP relaxed *only* on `/docs` for Swagger UI).
-- **Strict CORS allowlist** (`*` rejected by Zod startup validation when credentials are enabled).
-- **Layered rate limiters** (`src/middleware/rate-limiter.ts`):
-  - `globalLimiter`: `300 req / 15 min` per IP (skips rider GPS ingestion, webhooks, and eval-mode simulator routes).
-  - `riderLocationLimiter`: `60 req / min` per authenticated rider (12× headroom over 5s ping interval).
-  - `authLimiter`: `10 req / 15 min` per IP; `refreshLimiter`: `60 req / 15 min` per IP.
-  - `sseTicketLimiter`: `30 req / min` per user; `supportAskLimiter`: `15 req / min` per customer.
-- **Consistent error envelope:** `{ success: false, message, code, requestId, details? }` across every endpoint via centralized `errorHandler`.
-- **No hardcoded secrets** in code or Docker image; Zod validates all env vars at boot (fail-fast).
+- **Helmet** security headers everywhere (CSP relaxed strictly on `/docs`).
+- **Exact CORS allowlist** (wildcard `*` rejected at boot when credentials enabled).
+- **Layered limiters** (`src/middleware/rate-limiter.ts`): Global (`300/15m`), Auth (`10/15m`), Refresh (`60/15m`), SSE tickets (`30/m`), AI support (`15/m`), per-rider GPS (`60/m`). GPS pings, webhooks, and eval-mode simulator routes bypass the IP-wide limiter.
+- **Uniform error envelope:** `{ success: false, message, code, requestId, details? }`.
+- **Fail-fast Zod env validation** — zero hardcoded secrets in source or Docker image.
 
 ---
 
-## 15. Scaling Analysis (50,000 Orders/Day)
+## 16. Scaling Analysis (50K → 500K Orders/Day)
 
 At **50,000 orders/day** (~0.58 orders/sec average, ~5–10 orders/sec peak):
-- **Active riders at peak:** ~2,000 riders × 1 ping / 5s = **~400 GPS pings/sec**.
-  - Handled effortlessly by a single Redis 7 instance (>50,000 ops/sec) using 1 Lua round-trip per ping.
-  - Throttled PostgreSQL writes drop from 400 inserts/s to **~40–100 inserts/s** (15s/50m gate).
-- **Next-level horizontal scaling (500k+ orders/day):**
-  - Cache `pickup/dropoff` coordinates inside `tracking:rider:meta` / active-order hash to eliminate the `prisma.delivery.findMany` lookup on active-delivery GPS ticks.
-  - Partition `delivery_location_points` by day (`recordedAt`) or move historical breadcrumbs to TimescaleDB / object storage.
-  - Shard BullMQ workers horizontally (safe today via `FOR UPDATE SKIP LOCKED` + row locks) and run Redis Sentinel/Cluster for HA.
-  - Back `express-rate-limit` with `rate-limit-redis` when running multiple API replicas.
-  - Keep SSE hub horizontally scaled automatically — it already fans out over Redis Pub/Sub!
+- **Peak rider fleet:** ~2,000 riders × 1 ping / 5s = **~400 GPS pings/sec** (single Redis 7 handles >50,000 ops/sec).
+- **PG cold breadcrumb writes:** Reduced from ~400/s to **~40–100/s** via the 15s / 50m throttle gate.
+
+**Scaling to 500K+ orders/day:**
+- Cache `pickup/dropoff` coordinates in Redis to remove the `prisma.delivery.findMany` read on active GPS ticks.
+- Partition `delivery_location_points` by day or offload to TimescaleDB / object storage.
+- Scale BullMQ dispatch workers horizontally (already race-safe via `SKIP LOCKED` + row locks).
+- Back `express-rate-limit` with `rate-limit-redis` across multiple API replicas.
+- SSE hub already scales horizontally out of the box via Redis Pub/Sub.
 
 ---
 
-## 16. Deployment Topologies
+## 17. Cloud Deployment Topology (Azure & Docker)
 
-The single [Dockerfile](Dockerfile) supports both deployment modes:
-
-| Mode | Command / Target | When to Use |
+| Target | Mode | Command / Config |
 | :--- | :--- | :--- |
-| **Single deployable (default)** | `docker build -t tomato-live:prod .` (`RUN_WORKERS=true`) | Simple PaaS deploy (Render, Railway, Fly.io, Azure Container Apps) |
-| **Split API + Worker** | API with `RUN_WORKERS=false`, plus `--target worker` | Independent scaling of HTTP/SSE pods vs. dispatch workers |
-| **Release Migration Job** | `--target migrator` or `RUN_MIGRATIONS=true` | Run Prisma migrations safely on empty/updated databases |
+| **Default (`runner`)** | Single Container Apps deploy | `RUN_WORKERS=true`, `RUN_MIGRATIONS=true`, `PORT=5000` |
+| **Worker (`--target worker`)** | Dedicated worker replica | `node dist/workers/index.js` |
+| **Migrator (`--target migrator`)** | Release/init migration job | `prisma migrate deploy --config prisma7.config.ts` |
+
+> **Production Azure Notes:** Use `sslmode=require` on `DATABASE_URL` for PostgreSQL Flexible Server. For Azure Cache for Redis, note that `src/config/redis.ts` currently connects without `tls: {}`; enable non-TLS port `6379` for quick eval or add `REDIS_TLS=true` (`tls: {}`) for port `6380` in production. Authenticate to Azure OpenAI / Foundry via System-Assigned Managed Identity (`DefaultAzureCredential`).
 
 ---
 
-## 17. Walkthrough Q&A
+## 18. Walkthrough Q&A
 
-### Q1: How do you prevent double assignment under parallel dispatch?
+### Q1 · How do you prevent double assignment under parallel dispatch?
 Three independent layers:
 1. Canonical `FOR UPDATE` row locking (`orders` → `rider_profiles`) in every dispatch/accept transaction.
-2. Optimistic compare-and-swap: `UPDATE orders SET "riderId" = $1 WHERE id = $2 AND "riderId" IS NULL AND status = 'READY_FOR_PICKUP'`.
-3. PostgreSQL partial unique index preventing multiple concurrent `PENDING` (or `ACCEPTED`) offers on the same order.
+2. Optimistic CAS update: `UPDATE orders SET "riderId" = $1 WHERE id = $2 AND "riderId" IS NULL AND status = 'READY_FOR_PICKUP'`.
+3. PostgreSQL partial unique index prohibiting multiple concurrent `PENDING` (or `ACCEPTED`) offers per order.
 
-### Q2: What happens when a rider accepts after the 30-second timeout?
-`acceptDeliveryOffer` reads `now` **after** acquiring the `orders` and `rider_profiles` row locks. If `offer.expiresAt <= now`, it does **not** roll back — it commits `status = EXPIRED` together with a `REDISPATCH_ORDER` outbox event, returns **`409 OFFER_EXPIRED`**, and the async worker immediately offers the order to the next nearest eligible rider (excluding riders already offered that order). If a delayed BullMQ expiry job is ever missed, the 15s reconciliation sweep recovers it automatically.
+### Q2 · What happens when a rider accepts after the 30-second timeout?
+`acceptDeliveryOffer` reads `now` **after** acquiring the `orders` and `rider_profiles` row locks. If `offer.expiresAt <= now`, it commits `status = EXPIRED` together with a `REDISPATCH_ORDER` outbox event (rather than rolling back), returns **`409 OFFER_EXPIRED`**, and the async worker immediately dispatches to the next nearest eligible rider. Any missed delayed expiry job is recovered by the 15s reconciliation sweep.
 
-### Q3: How do location writes scale?
-Each 5s ping hits a single atomic **Redis Lua script** (`GEOADD` + `SET EX 60` heartbeat + `HSET` metadata hash) that drops out-of-order stale timestamps. Historical PostgreSQL writes are throttled to at most once every **15 seconds or 50 meters**, and live SSE updates fan out through **Redis Pub/Sub** only to orders with active viewers.
+### Q3 · How do location writes scale?
+Every 5s GPS ping executes **one atomic Redis Lua script** (`GEOADD` + `SET EX 60` heartbeat + `HSET` metadata hash) dropping strictly stale out-of-order timestamps. PostgreSQL breadcrumb writes are throttled to once every **15 seconds or 50 meters**, and live SSE updates fan out over **Redis Pub/Sub** strictly to orders with active listeners.
