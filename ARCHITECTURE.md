@@ -29,7 +29,8 @@
 15. [Rate Limiting & Security Controls](#15-rate-limiting--security-controls)
 16. [Scaling Analysis (50K → 500K Orders/Day)](#16-scaling-analysis-50k--500k-ordersday)
 17. [Cloud Deployment Topology (Azure & Docker)](#17-cloud-deployment-topology-azure--docker)
-18. [Walkthrough Q&A](#18-walkthrough-qa)
+18. [Trade-offs & Key Design Decisions](#18-trade-offs--key-design-decisions)
+19. [Walkthrough Q&A](#19-walkthrough-qa)
 
 ---
 
@@ -493,7 +494,23 @@ At **50,000 orders/day** (~0.58 orders/sec average, ~5–10 orders/sec peak):
 
 ---
 
-## 18. Walkthrough Q&A
+## 18. Trade-offs & Key Design Decisions
+
+| Decision | Chosen Approach | Alternative Considered | Why Chosen & Trade-off |
+| :--- | :--- | :--- | :--- |
+| **Service Topology** | **Modular monolith** with optional split worker target (`RUN_WORKERS=true` or `--target worker`) | Microservices from day one | Lower operational complexity, shared ACID transactions across orders/payments/outbox, and faster local dev; clear module boundaries allow splitting workers or services later |
+| **Geospatial & Presence** | **Redis 7 `GEOSEARCH` + atomic Lua script + 60s TTL heartbeat** | PostGIS spatial queries | Sub-millisecond writes/reads for 5s GPS pings (~400 writes/sec at peak) and zero-cron offline detection; trade-off is maintaining Redis as a hot index hydrated by heartbeats instead of querying PG directly |
+| **Cold GPS Storage** | **Throttled PostgreSQL breadcrumbs** (every 15s or 50m) | Persist every 5s GPS ping | Cuts DB write load by 3×–10× while keeping smooth history; trade-off is slightly coarser historical trails than raw 5s telemetry |
+| **Async Dispatch Queue** | **PostgreSQL Transactional Outbox (`FOR UPDATE SKIP LOCKED`) + BullMQ** | Direct HTTP dispatch or Kafka | Prevents lost dispatch jobs and eliminates dual-write bugs without Kafka's operational overhead; trade-off is ~0–2s outbox polling latency |
+| **Double-Assignment Safety** | **Canonical `FOR UPDATE` row locks (`orders` → `rider_profiles`) + CAS + partial unique index** | Redis distributed lock (Redlock) alone | Database-enforced correctness cannot drift across GC pauses, clock skew, or Redis failovers; trade-off is slightly higher write serialization per single order |
+| **ETA Calculation** | **Haversine × 1.35 urban road factor + blended sensor speed + phase buffers** | External routing API (Google Maps / Mapbox) | Zero external latency, cost, or rate-limit dependency during high-frequency GPS updates; trade-off is approximate road ETA instead of live traffic routing (provider interface is swappable) |
+| **Rate Limiting Store** | **`express-rate-limit` in-memory store** | `rate-limit-redis` | Simple zero-dependency setup for single-instance deployment with layered per-route/per-rider limits; trade-off is limits are per-replica until backed by Redis on horizontal API scaling |
+| **AI Grounding & Delays** | **Read-only caller-scoped tools + forced grounding gate + deterministic SLA fallback** | Direct LLM prompt or pure rules | Guarantees zero hallucinated order statuses and stays useful during LLM outages; trade-off is extra tool-call round-trips (~0.5–1.5s latency) on customer support queries |
+| **Auth for SSE** | **Bearer JWT header or single-use 60s Redis `?ticket=`** | Long-lived JWT in query string | Prevents leaking access tokens into proxy/server access logs from browser `EventSource`; trade-off is one extra ticket-issue call for browser clients |
+
+---
+
+## 19. Walkthrough Q&A
 
 ### Q1 · How do you prevent double assignment under parallel dispatch?
 Three independent layers:

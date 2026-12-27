@@ -77,6 +77,10 @@ app.use("/api/payments", compatPaymentWebhookRoutes);
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
 
+app.get("/", (_req, res) => {
+    res.redirect(302, "/docs");
+});
+
 // OpenAPI documentation (relaxed CSP only on Swagger UI route).
 app.get("/docs/openapi.json", (_req, res) => {
     res.status(200).json(openApiSpec);

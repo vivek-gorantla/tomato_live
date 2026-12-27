@@ -175,6 +175,8 @@ PASS [Bonus/Surge]     Live zone surge multiplier & radius — level=NORMAL mult
 | **[Walkthrough Q&A](#walkthrough-qa)** | Exact answers to double assignment, late accepts & 50K/day GPS write scaling |
 | **[Quick Start, Docker & Cloud](#quick-start-local)** | Local setup, multi-stage Docker image, Railway / Render / Azure guides |
 | **[Testing & Simulator](#testing--simulator)** | 41 Jest suites (242 tests) + 300-order / 100-rider load generator |
+| **[Feature Status](#feature-status)** | Complete status checklist for M1–M7, G1–G2, and Bonus features |
+| **[AI Usage Log](#ai-usage-log)** | Transparent log of AI-assisted tooling used during build and verification |
 
 ---
 
@@ -483,6 +485,41 @@ BASE_URL=https://respectful-forgiveness-production-f15da0db.up.railway.app \
 PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test \
 npm run simulate -- --orders 300 --riders 100 --duration 120
 ```
+
+---
+
+## Feature Status
+
+| Area | Status | Notes |
+| :--- | :---: | :--- |
+| **M1 · Auth & Roles** | ✅ Done | `CUSTOMER`, `RESTAURANT`, `RIDER`, `ADMIN` JWTs, rotating refresh sessions, Zod validation, uniform errors |
+| **M2 · Order State Machine & Idempotency** | ✅ Done | Legal transitions only (`409` on illegal jumps), DB-backed `Idempotency-Key` dedupe with SHA-256 payload hashing |
+| **M3 · Rider Locations & Offline Detection** | ✅ Done | Atomic Redis Lua (`GEOADD` + 60s heartbeat TTL + out-of-order timestamp guard) + throttled PG breadcrumbs |
+| **M4 · Async Dispatch & Concurrency Safety** | ✅ Done | Transactional outbox → BullMQ, 30s offer expiry + redispatch, row locks + CAS + partial unique indexes |
+| **M5 · Live Tracking & ETA** | ✅ Done | SSE via Redis Pub/Sub (`GET /api/orders/:id/track`), 50-event `Last-Event-ID` replay, phase-aware Haversine ETA |
+| **M6 · Signed Payment Webhook** | ✅ Done | Raw-body HMAC-SHA256 (`t=,v1=`), ±300s replay protection, idempotent DB event store, unpaid `402` gate |
+| **M7 · Grounded AI Support & Delay Intelligence** | ✅ Done | Live Azure OpenAI tool-calling (4 read-only caller-scoped tools + forced grounding) + deterministic delay fallback |
+| **G1 · Dispatch Race Integration Tests** | ✅ Done | Unit, integration, and concurrency race suites in `tests/` |
+| **G2 · Load Simulator** | ✅ Done | `scripts/simulator.ts` (tested at 200 orders local & 300 orders live on Railway with 100 moving riders) |
+| **Bonus · Route-Aware 2-Order Batching** | ✅ Done | Pickup/dropoff proximity & worst-case detour checks with same-restaurant bonus |
+| **Bonus · Surge-Aware Assignment** | ✅ Done | Dynamic zone multiplier & radius expansion (`5 → 7 → 9 → 12 km`) at `GET /api/dispatch/surge` |
+| **Bonus · Rate Limiting** | ✅ Done | Layered IP/auth/rider/SSE/AI limiters; skips eval simulator routes when `ENABLE_EVAL_HOOKS=true` |
+
+### Test Logins & Actor Provisioning
+
+No static shared passwords are committed to this repository. Instead, you can obtain working accounts in two ways:
+- **Recommended (Eval & Sandbox):** Call `POST /api/eval/actors` (enabled on the test deployment via `ENABLE_EVAL_HOOKS=true`) or click **Start 1-Click Live Sandbox** in the web app to mint fresh `CUSTOMER`, `RESTAURANT` (with default menu item), and `RIDER` (seeded online in Redis GEO) accounts with real JWT tokens.
+- **Standard Auth Flow:** Register and sign in for any role via `POST /api/v1/auth/register` and `POST /api/v1/auth/login`. *(Ops delay analytics endpoints under `/api/v1/support/delays/*` require an `ADMIN` account.)*
+
+---
+
+## AI Usage Log
+
+| Stage | How AI Was Used | Verification & Ownership |
+| :--- | :--- | :--- |
+| **Architecture & Planning** | Reviewed design trade-offs (outbox vs direct dispatch, Redis Lua GPS ingestion, canonical lock ordering) and API contract edge cases | Architecture decisions, lock ordering, and database constraints verified against Prisma migrations and tests |
+| **Documentation & Diagrams** | Drafted and refined `README.md`, `ARCHITECTURE.md`, and pre-submission checklists (including trade-offs and feature status tables) | Audited every documented endpoint, env flag, and benchmark claim directly against source code and live Railway probes |
+| **Pre-Submission Review** | Audited repo against rubric, git history for secrets, live Railway endpoints (`eval/actors`, webhook signing, AI support, dispatch race), and identified rate-limiter/root-route gaps | Applied targeted fixes and verified TypeScript build and Jest unit test suite |
 
 ---
 

@@ -20,6 +20,9 @@ export const globalLimiter = rateLimit({
             /^\/orders\/[^/]+\/status$/.test(req.path) &&
             process.env.ENABLE_EVAL_HOOKS === "true") ||
         (req.method === "GET" &&
+            /^\/orders\/[^/]+(\/track)?$/.test(req.path) &&
+            process.env.ENABLE_EVAL_HOOKS === "true") ||
+        (req.method === "GET" &&
             /^\/riders\/[^/]+\/offers$/.test(req.path) &&
             process.env.ENABLE_EVAL_HOOKS === "true") ||
         (req.method === "POST" &&
