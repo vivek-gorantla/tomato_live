@@ -5,6 +5,7 @@
 
 <br />
 
+[![Live Frontend](https://img.shields.io/badge/LIVE-Frontend%20App-E23744?style=for-the-badge&logo=vercel&logoColor=white)](https://tomato-live-frontend-five.vercel.app/)
 [![Live Production](https://img.shields.io/badge/LIVE-Railway%20Production-10B981?style=for-the-badge&logo=railway&logoColor=white)](https://respectful-forgiveness-production-f15da0db.up.railway.app/api/v1/health)
 [![Swagger UI](https://img.shields.io/badge/Swagger%20UI-%2Fdocs-6BA539?style=for-the-badge&logo=swagger&logoColor=white)](https://respectful-forgiveness-production-f15da0db.up.railway.app/docs)
 [![OpenAPI JSON](https://img.shields.io/badge/OpenAPI-3.0.3%20JSON-85EA2D?style=for-the-badge&logo=openapiinitiative&logoColor=black)](https://respectful-forgiveness-production-f15da0db.up.railway.app/docs/openapi.json)
@@ -40,6 +41,59 @@ When a restaurant marks food **`READY`**:
 - **Per-rider capacity** is enforced strictly inside locked transactions (with **route-aware 2-order batching** and **surge-aware dynamic radius expansion**).
 - Customers watch riders move **live over SSE** with a **phase-aware updating ETA** powered by an atomic **Redis Lua script** and **Pub/Sub replay buffer**.
 - AI support answers *"where is my order?"* and *"why is it late?"* strictly from **live read-only backend tool calls** — **never inventing a status**.
+
+---
+
+## Live Frontend & Test Sandbox Guide
+
+> **Live Web App:** **[https://tomato-live-frontend-five.vercel.app/](https://tomato-live-frontend-five.vercel.app/)**
+
+The deployed frontend lets you experience the **full live end-to-end flow** (Customer, Kitchen Partner, Rider, and Ops views) directly against the **Railway production backend** using **1-Click Test Sandbox Actors** — no manual signup or separate accounts required.
+
+### Quick Start with Test Sandbox Sign-In Actors
+
+1. **Open the App & Connect the Sandbox**
+   - Visit **[tomato-live-frontend-five.vercel.app](https://tomato-live-frontend-five.vercel.app/)**.
+   - Click the connection pill in the header (`Live · Sign In`) to open **Backend Connection & Auth**.
+   - Stay on the **Live Railway API** toggle and select the **Quick Sandbox** tab.
+   - Click **Start 1-Click Live Sandbox**.
+   - Behind the scenes, this calls `POST /api/eval/actors` on Railway and mints **real JWT tokens** for three linked test actors near Bengaluru (stored in `localStorage`):
+     - **Customer** (`CUSTOMER` token) — browse restaurants, place orders, track live SSE, and ask AI support.
+     - **Restaurant / Kitchen Partner** (`RESTAURANT` token, with a default menu item) — prepare orders and mark them ready for dispatch.
+     - **Delivery Rider** (`RIDER` token, seeded online in Redis GEO with `capacity: 2`) — receives dispatch offers and sends live GPS pings every 5 seconds.
+   - The header badge switches to **`Live · Sandbox`**. *(You can also switch to **Offline Mock Mode** in the same modal to preview the UI without calling the backend.)*
+
+2. **Place an Order (Customer Flow)**
+   - Browse `/restaurants` → pick a restaurant → add dishes to your cart → go to `/checkout`.
+   - Select a saved Bengaluru delivery address and a mock payment method (`Mock UPI Instant` or `Mock Credit / Debit Card`), then click **Place Order**.
+   - You'll be redirected to `/track/:orderId`.
+
+3. **Confirm Payment via Signed Webhook (M6 Gate)**
+   - Because orders stay `PLACED` until verified by a signed HMAC-SHA256 webhook (`POST /api/payments/webhook`), the tracking page displays the **Payment Pending (M6 Gate)** bar.
+   - Enter the deployment webhook secret (never saved in the browser; for the eval/test deployment see the sample `curl` webhook below) and click **Confirm via Webhook** to move the order to `CONFIRMED`.
+
+4. **Prepare & Trigger Dispatch (Kitchen Partner Flow)**
+   - Switch role to **Kitchen Partner** (`/restaurant/orders`).
+   - Click **Start Preparing** (or **Mark Ready** directly) and then **Mark Ready for Pickup**.
+   - Marking the order ready enqueues an async dispatch job via the PostgreSQL outbox → BullMQ worker.
+
+5. **Accept Offer & Stream GPS (Rider Flow)**
+   - Switch role to **Rider** (`/rider`).
+   - Your sandbox rider automatically emits 5s GPS pings/heartbeats and polls offers (you can also tap **Refresh Offers**, **Heartbeat**, or send a manual location ping).
+   - Accept the incoming dispatch offer before its 30s expiry window, then advance pickup and delivery on `/rider/delivery`.
+
+6. **Watch Live SSE Tracking & Ask Grounded AI Support**
+   - Return to `/track/:orderId` to watch the **SSE Live** badge, street route, moving rider marker, and phase-aware ETA update in real time.
+   - Click **AI Order Support** and ask *"Where is my order?"* or *"Why is it delayed?"* — answers are grounded strictly in live read-only backend tool calls.
+
+### Sandbox Role & Route Cheat Sheet
+
+| Role | Routes | What You Can Test |
+| :--- | :--- | :--- |
+| **Customer** | `/`, `/restaurants`, `/checkout`, `/orders`, `/track/:orderId` | Discovery, idempotent checkout, signed webhook confirmation, live SSE map tracking, grounded AI Support |
+| **Kitchen Partner** | `/restaurant`, `/restaurant/orders`, `/restaurant/menu` | Incoming order queue, `Start Preparing` → `Mark Ready for Pickup` async dispatch trigger, menu management |
+| **Rider** | `/rider`, `/rider/delivery`, `/rider/history` | Online availability, 5s GPS pings & heartbeat, 30s dispatch offer acceptance, pickup → delivery progression |
+| **Ops Control Tower** | `/admin`, `/admin/dispatch`, `/admin/analytics` | Fleet overview, dispatch & surge monitoring *(note: `/api/eval/actors` provisions Customer, Kitchen & Rider; full admin delay analytics requires signing in with an `ADMIN` account via the **Sign In** tab)* |
 
 ---
 
@@ -113,6 +167,7 @@ PASS [Bonus/Surge]     Live zone surge multiplier & radius — level=NORMAL mult
 
 | Section | What You'll Find |
 | :--- | :--- |
+| **[Live Frontend & Sandbox Guide](#live-frontend--test-sandbox-guide)** | Try the deployed web app with 1-click Customer, Kitchen & Rider sandbox actors |
 | **[Product → Flow → Code Map](#product--flow--code-mapping)** | Trace every requirement (M1–M7, G1–G2, Bonus) straight to its flow & source file |
 | **[Visual Flow Gallery](#visual-flow-gallery)** | 7 crisp product, architecture, concurrency, tracking, batching/surge & AI diagrams |
 | **[API Contract (`/api/*`)](#api-contract-api)** | Every required route, eval hook, signed webhook example & SSE event stream |
